@@ -37,10 +37,18 @@ export function setGlobalParts(parts: LibraryPart[]): void {
   void setMeta(GLOBAL_KEY, parts);
 }
 
+/**
+ * Part read again from the maker's file: the new data, but the drawing the user gave it from
+ * the maker's DXF stays (the .edz only has EPLAN's macro drawing).
+ */
+export function refreshedPart(old: LibraryPart | undefined, fresh: LibraryPart): LibraryPart {
+  return old?.graphic?.src === 'dxf' ? { ...fresh, graphic: old.graphic } : fresh;
+}
+
 /** `parts` added to `list`: a part with the same key replaces the old one. */
 export function mergeParts(list: LibraryPart[], parts: LibraryPart[]): LibraryPart[] {
   const byKey = new Map(list.map((p) => [p.key, p]));
-  for (const p of parts) byKey.set(p.key, p);
+  for (const p of parts) byKey.set(p.key, refreshedPart(byKey.get(p.key), p));
   return [...byKey.values()].sort((a, b) => a.manufacturer.localeCompare(b.manufacturer) || a.orderNr.localeCompare(b.orderNr));
 }
 
@@ -71,7 +79,9 @@ export function partDeviceType(part: LibraryPart): string {
   const t = `${part.description} ${part.series ?? ''} ${part.typeNr ?? ''}`.toLowerCase();
   const has = (re: RegExp) => re.test(t);
   if (has(/\b(cpu|plc|simatic|s7-|logo!|modicon|signal module|sm \d|digital (input|output)|analog|i\/o|io-link|profinet|interface module)/)) return 'plc';
-  if (has(/(frequency|inverter|sinamics|altivar|\bvfd\b|drive|biến tần|soft ?start)/)) return 'vfd';
+  if (has(/(soft ?start|khởi động mềm)/)) return 'soft_starter';
+  if (has(/(\bhmi\b|operator panel|touch ?panel|màn hình)/)) return 'hmi';
+  if (has(/(frequency|inverter|sinamics|altivar|\bvfd\b|drive|biến tần)/)) return 'vfd';
   if (has(/(power supply|sitop|nguồn|psu)/)) return 'power_supply';
   if (has(/(overload|3ru|lrd|rơ le nhiệt|thermal)/)) return 'thermal_relay';
   if (has(/(contactor|3rt|lc1|khởi động từ)/)) return 'contactor_small';
@@ -79,7 +89,13 @@ export function partDeviceType(part: LibraryPart): string {
   if (has(/(mcb|miniature circuit|5sl|5sy|ic60|circuit breaker|aptomat)/)) return 'mcb';
   if (has(/(relay|relais|rơ le)/)) return 'relay';
   if (has(/(terminal|klemme|cầu đấu)/)) return 'terminal_block';
-  if (has(/(pilot light|indicator|push ?button|đèn báo|nút nhấn)/)) return 'indicator_lamp';
+  if (has(/(emergency|e-stop|dừng khẩn)/)) return 'emergency_stop';
+  if (has(/(selector|công tắc xoay|chuyển mạch)/)) return 'selector_switch';
+  if (has(/(push ?button|nút nhấn)/)) return 'push_button';
+  if (has(/(pilot light|indicator|đèn báo)/)) return 'indicator_lamp';
+  if (has(/(current transformer|biến dòng)/)) return 'current_transformer';
+  if (has(/(fuse|cầu chì)/)) return 'fuse_holder';
+  if (has(/(surge|spd|chống sét)/)) return 'surge_arrester';
   if (has(/(meter|đồng hồ)/)) return 'meter';
   if (has(/(transformer|biến áp)/)) return 'transformer';
   return 'generic';

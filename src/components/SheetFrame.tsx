@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Group, Image as KonvaImage, Line, Rect, Text } from 'react-konva';
-import { fillText, type TitleValues } from '../titleBlock';
+import { cellImage, fillText, type TitleValues } from '../titleBlock';
 import { PX_PER_MM, type FrameGeom } from '../paper';
 import type { TitleBlockCell, TitleBlockTemplate } from '../types';
 
@@ -63,20 +63,23 @@ export function TitleCell({
   const fs = scale.fs;
   const caption = cell.caption ? fillText(cell.caption, values) : '';
   const capH = caption ? 18 * fs : 0;
+  const pic = cellImage(cell.image, values);
+  const style = [cell.italic ? 'italic' : '', cell.bold ? 'bold' : ''].filter(Boolean).join(' ') || 'normal';
   return (
     <Group>
       {cell.border !== false && <Rect x={x} y={y} width={w} height={h} stroke={INK} strokeWidth={1} />}
-      {cell.image && <CellImage src={cell.image} x={x} y={y} w={w} h={h} />}
+      {pic.src && <CellImage src={pic.src} x={x} y={y} w={w} h={h} />}
       {caption && <Text x={x + 6} y={y + 5} width={w - 12} text={caption} fontSize={10 * fs} fontFamily="Arial" fill="#555" wrap="none" ellipsis />}
       <Text
         x={x + 6}
         y={y + capH}
         width={Math.max(1, w - 12)}
         height={Math.max(1, h - capH)}
-        text={fillText(cell.text, values)}
+        text={pic.hidesText ? '' : fillText(cell.text, values)}
         fontSize={cell.size * PX_PER_MM * fs}
         fontFamily="Arial"
-        fontStyle={cell.bold ? 'bold' : 'normal'}
+        fontStyle={style}
+        textDecoration={cell.underline ? 'underline' : ''}
         fill={INK}
         align={cell.align ?? 'center'}
         verticalAlign="middle"

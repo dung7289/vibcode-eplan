@@ -1,10 +1,12 @@
 import type { LibraryPart, PartConnection, PlcIo } from '../types';
+import { emaLayoutGraphic } from './partGraphic';
 
 /**
  * Manufacturer parts from EPLAN files:
  * - .edz (EPLAN Data Portal package): a 7-Zip archive with manifest.xml, the part
  *   (items/partxml/<KEY>.part.xml), its manufacturer and macros. Unpacked here in the
- *   browser by 7-Zip (WebAssembly, loaded only when needed); only the .xml files are read.
+ *   browser by 7-Zip (WebAssembly, loaded only when needed); the .xml files are read, and the
+ *   2D macros (.ema) for the device's front view in the panel layout.
  * - .xml parts export (<partsmanagement> with one or more <part>), or a .part.xml.
  */
 
@@ -49,7 +51,13 @@ export function parseManufacturers(xml: string): Map<string, string> {
 }
 
 /** Parts in an EPLAN parts .xml (<partsmanagement><part …>). */
-export function parsePartsXml(xml: string, manufacturers = new Map<string, string>(), source?: string): LibraryPart[] {
+export function parsePartsXml(
+  xml: string,
+  manufacturers = new Map<string, string>(),
+  source?: string,
+  /** Filled with part key → file name of its 2D macro (the one with the panel-layout view). */
+  macros?: Map<string, string>,
+): LibraryPart[] {
   const doc = parseXml(xml);
   for (const [k, v] of parseManufacturers(xml)) if (!manufacturers.has(k)) manufacturers.set(k, v);
   const lengthUnit = doc.documentElement.getAttribute('length-unit') || 'mm';
@@ -93,6 +101,9 @@ export function parsePartsXml(xml: string, manufacturers = new Map<string, strin
         }
       }
     }
+
+    const macro = (a('P_ARTICLE_GROUPSYMBOLMACRO') || a('P_ARTICLE_MACRO'))?.trim();
+    if (macro && macros) macros.set(key, macro.split(/[\\/]/).pop()!.toLowerCase());
 
     const doc1 = a('P_ARTICLE_EXTERNAL_DOCUMENT_1')?.split('\n')[0]?.trim();
     parts.push({
@@ -165,7 +176,7 @@ export function parseConnectionPoints(xml: string, heights: Map<string, number>)
 
 let wasmBinary: Promise<ArrayBuffer> | null = null;
 
-/** The .xml files of a 7-Zip archive, path → text. */
+/** The .xml and 2D macro (.ema) files of a 7-Zip archive, path → text. */
 async function unpackXml(data: Uint8Array): Promise<Map<string, string>> {
   const [{ default: SevenZip }, { default: wasmUrl }] = await Promise.all([
     import('7z-wasm'),
@@ -181,7 +192,8 @@ async function unpackXml(data: Uint8Array): Promise<Map<string, string>> {
   sz.FS.write(stream, data, 0, data.length);
   sz.FS.close(stream);
   sz.FS.mkdir('/out');
-  sz.callMain(['x', '/in.edz', '-o/out', '-y', '-r', '*.xml']);
+  // Macros too (case-insensitive names), not the 3D ones: big and without the front view.
+  sz.callMain(['x', '/in.edz', '-o/out', '-y', '-r', '-ssc-', '*.xml', '*.ema', '-xr!*_3d.ema']);
 
   const files = new Map<string, string>();
   const walk = (dir: string) => {
@@ -189,7 +201,7 @@ async function unpackXml(data: Uint8Array): Promise<Map<string, string>> {
       if (name === '.' || name === '..') continue;
       const path = `${dir}/${name}`;
       if (sz.FS.isDir(sz.FS.stat(path).mode)) walk(path);
-      else if (/\.xml$/i.test(name)) files.set(path.slice('/out/'.length), sz.FS.readFile(path, { encoding: 'utf8' }));
+      else if (/\.(xml|ema)$/i.test(name)) files.set(path.slice('/out/'.length), sz.FS.readFile(path, { encoding: 'utf8' }));
     }
   };
   walk('/out');
@@ -205,8 +217,28 @@ export async function parseEdz(data: Uint8Array, source?: string): Promise<Libra
   const manufacturers = new Map<string, string>();
   for (const [path, text] of files) if (/manufacturer\.xml$/i.test(path)) for (const [k, v] of parseManufacturers(text)) manufacturers.set(k, v);
   const parts: LibraryPart[] = [];
+  const macros = new Map<string, string>();
   for (const [path, text] of files) {
-    if (/\.part\.xml$/i.test(path)) parts.push(...parsePartsXml(text, manufacturers, source));
+    if (/\.part\.xml$/i.test(path)) parts.push(...parsePartsXml(text, manufacturers, source, macros));
+  }
+  // The device's front as drawn in its panel-layout macro: the part's own macro, else the one
+  // named by its order number, else the only one in the package.
+  const emas = [...files].filter(([path]) => /\.ema$/i.test(path));
+  const byName = new Map(emas.map(([path, text]) => [path.split('/').pop()!.toLowerCase(), { path, text }]));
+  for (const part of parts) {
+    const own = macros.get(part.key);
+    const order = part.orderNr.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const hit =
+      (own && byName.get(own)) ||
+      [...byName.entries()].find(([n]) => n.replace(/\.ema$/, '').replace(/[^a-z0-9]+/g, '') === order)?.[1] ||
+      (emas.length === 1 && parts.length === 1 ? { path: emas[0][0], text: emas[0][1] } : undefined);
+    if (!hit) continue;
+    try {
+      const graphic = emaLayoutGraphic(hit.text, hit.path.split('/').pop());
+      if (graphic) part.graphic = graphic;
+    } catch {
+      // A macro not read: the device is drawn as a box.
+    }
   }
   // Which edge every point is on, as on the real device (AI on top of a CPU, DQ below…).
   const heights = new Map(parts.filter((p) => p.heightMm).map((p) => [p.key, p.heightMm!]));

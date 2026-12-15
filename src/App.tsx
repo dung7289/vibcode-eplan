@@ -13,32 +13,18 @@ import { CablePanel, CheckPanel, TerminalPanel, useIssues } from './components/R
 import { useState } from 'react';
 import { useCadUi } from './cadUi';
 import { CadWorkspace } from './components/cad/CadWorkspace';
+import { PageTree } from './components/PageTree';
 
 function SheetTabs() {
   const activeTab = useStore((s) => s.activeTab);
   const project = useStore((s) => s.project);
-  const activeSheetId = useStore((s) => s.activeSheetId);
   const activePanelId = useStore((s) => s.activePanelId);
-  const setActiveSheet = useStore((s) => s.setActiveSheet);
   const setActivePanel = useStore((s) => s.setActivePanel);
-  const addSchematicSheet = useStore((s) => s.addSchematicSheet);
   const addPanelSheet = useStore((s) => s.addPanelSheet);
   const addDoorSheet = useStore((s) => s.addDoorSheet);
 
-  if (activeTab === 'wiring') {
-    return (
-      <div className="sheet-tabs">
-        {project.schematicSheets.map((sh) => (
-          <button key={sh.id} className={sh.id === activeSheetId ? 'active' : ''} onClick={() => setActiveSheet(sh.id)}>
-            {sh.name}
-          </button>
-        ))}
-        <button className="add-sheet" onClick={addSchematicSheet}>
-          + Trang
-        </button>
-      </div>
-    );
-  }
+  // diagram pages are chosen in the page tree on the left
+  if (activeTab === 'wiring') return null;
   return (
     <div className="sheet-tabs">
       {project.panelSheets.map((p) => (
@@ -103,6 +89,7 @@ function App() {
       <div className="workspace">
         {activeTab === 'wiring' ? (
           <>
+            <PageTree />
             <SymbolPalette />
             <div className="canvas-area">
               <WiringCanvas sheet={activeSheet} />
@@ -135,6 +122,7 @@ function App() {
           </>
         ) : (
           <>
+            <PageTree />
             <DevicePalette />
             <div className="canvas-area">
               <PanelCanvas key={activePanel.id} panel={activePanel} />

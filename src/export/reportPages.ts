@@ -1,4 +1,5 @@
-import type { Project } from '../types';
+import type { PanelDim, Project } from '../types';
+import { dimGeometry, dimText } from '../panelDims';
 import type { CableRow, TerminalStrip } from '../reports';
 
 // Report pages of the PDF (cover, table of contents, terminal diagram, cable list), drawn on a
@@ -367,6 +368,8 @@ export interface PanelPageInput {
   /** Chain dimensions (panel mm, ends included), from layoutDimensions. */
   xs: number[];
   ys: number[];
+  /** Dimensions the user placed with the measure tool. */
+  dims?: PanelDim[];
 }
 
 /** Legend table beside the panel drawing. */
@@ -390,6 +393,10 @@ export function drawingScale(w: number, h: number, availW: number, availH: numbe
 /** Dimension line with arrows and the value in the middle; vertical when x1 === x2. */
 function dimension(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, value: string) {
   const vertical = Math.abs(x1 - x2) < 1e-6;
+  if (!vertical && Math.abs(y1 - y2) > 1e-6) {
+    alignedDimension(ctx, x1, y1, x2, y2, value);
+    return;
+  }
   ctx.lineWidth = 0.2;
   ctx.beginPath();
   ctx.moveTo(x1, y1);
@@ -412,6 +419,7 @@ function dimension(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: nu
     head(x2, y2, -1, 0);
   }
   font(ctx, 3.2);
+  const color = ctx.fillStyle;
   ctx.save();
   ctx.translate((x1 + x2) / 2, (y1 + y2) / 2);
   if (vertical) ctx.rotate(-Math.PI / 2);
@@ -419,7 +427,45 @@ function dimension(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: nu
   const w = ctx.measureText(value).width + 2;
   ctx.fillStyle = '#fff';
   ctx.fillRect(-w / 2, -2.2, w, 4.4);
-  ctx.fillStyle = '#000';
+  ctx.fillStyle = color;
+  ctx.fillText(value, 0, 0);
+  ctx.restore();
+}
+
+/** Dimension along any direction (aligned): arrows at both ends, text on the line, never upside down. */
+function alignedDimension(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, value: string) {
+  const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+  const u = { x: (x2 - x1) / len, y: (y2 - y1) / len };
+  ctx.lineWidth = 0.2;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  const a = 2;
+  for (const [x, y, s] of [
+    [x1, y1, 1],
+    [x2, y2, -1],
+  ] as const) {
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + s * u.x * a - u.y * a * 0.35, y + s * u.y * a + u.x * a * 0.35);
+    ctx.lineTo(x + s * u.x * a + u.y * a * 0.35, y + s * u.y * a - u.x * a * 0.35);
+    ctx.closePath();
+    ctx.fill();
+  }
+  let ang = Math.atan2(y2 - y1, x2 - x1);
+  if (ang > Math.PI / 2) ang -= Math.PI;
+  else if (ang <= -Math.PI / 2) ang += Math.PI;
+  font(ctx, 3.2);
+  const color = ctx.fillStyle;
+  ctx.save();
+  ctx.translate((x1 + x2) / 2, (y1 + y2) / 2);
+  ctx.rotate(ang);
+  ctx.textAlign = 'center';
+  const w = ctx.measureText(value).width + 2;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-w / 2, -2.2, w, 4.4);
+  ctx.fillStyle = color;
   ctx.fillText(value, 0, 0);
   ctx.restore();
 }
@@ -468,7 +514,7 @@ export function renderPanelPage(p: PanelPageInput, footer: FooterInfo): { dataUr
   ctx.stroke();
   dimension(ctx, dx, py, dx, py + ph, `${p.heightMm}`);
 
-  // chain dimensions: rails / ducts centre lines, or the door cut-outs
+  // chain dimensions: duct edges and rail centre lines, or the door cut-outs
   const below = Math.max(oy + imgH, py + ph) + 6;
   ctx.lineWidth = 0.12;
   if (p.xs.length) {
@@ -490,6 +536,30 @@ export function renderPanelPage(p: PanelPageInput, footer: FooterInfo): { dataUr
     }
     ctx.stroke();
     for (let i = 0; i + 1 < p.ys.length; i++) dimension(ctx, beside, py + p.ys[i] * k, beside, py + p.ys[i + 1] * k, `${Math.round(p.ys[i + 1] - p.ys[i])}`);
+  }
+
+  // dimensions the user measured, in blue as on screen
+  if (p.dims?.length) {
+    ctx.save();
+    ctx.strokeStyle = '#1d4ed8';
+    ctx.fillStyle = '#1d4ed8';
+    for (const d of p.dims) {
+      const g = dimGeometry(d);
+      const at = (q: { x: number; y: number }) => [px + q.x * k, py + q.y * k] as const;
+      ctx.lineWidth = 0.12;
+      ctx.setLineDash([0.8, 0.6]);
+      ctx.beginPath();
+      for (const [s, e] of g.ext) {
+        ctx.moveTo(...at(s));
+        ctx.lineTo(...at(e));
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const [x1, y1] = at(g.p1);
+      const [x2, y2] = at(g.p2);
+      dimension(ctx, x1, y1, x2, y2, dimText(g.value));
+    }
+    ctx.restore();
   }
 
   // legend
@@ -534,3 +604,198 @@ export function renderPanelPage(p: PanelPageInput, footer: FooterInfo): { dataUr
   );
   return { dataUrl: canvas.toDataURL('image/png'), scale: n };
 }
+
+/** Hole table beside the cut-out drawing. */
+export const HOLE_COLUMNS: TableColumn[] = [
+  { title: 'Số', width: 9, align: 'center' },
+  { title: 'Mã', width: 18 },
+  { title: 'Thiết bị', width: 47 },
+  { title: 'Lỗ khoét', width: 22, align: 'center' },
+  { title: 'X tâm', width: 15, align: 'right' },
+  { title: 'Y tâm', width: 15, align: 'right' },
+];
+const HOLE_W = HOLE_COLUMNS.reduce((a, c) => a + c.width, 0);
+
+export interface CutoutHole {
+  no: number;
+  cx: number;
+  cy: number;
+  round?: number;
+  rect?: { w: number; h: number };
+}
+
+export interface CutoutPageInput {
+  name: string;
+  widthMm: number;
+  heightMm: number;
+  holes: CutoutHole[];
+  /** Hole table rows that fit on this page (the rest go on table pages after it). */
+  rows: string[][];
+  xs: number[];
+  ys: number[];
+}
+
+/**
+ * Cut-out drawing of a door, drawn as lines (not a snapshot): door outline, the holes with centre
+ * marks and numbers, chain dimensions of the holes, overall size, and the hole table.
+ */
+export function renderCutoutPage(p: CutoutPageInput, footer: FooterInfo): { dataUrl: string; scale: number } {
+  const { canvas, ctx } = newCanvas(8);
+  frame(ctx, footer);
+  const top = BODY_TOP + 8;
+  const tableX = REPORT_W - MARGIN - 4 - HOLE_W;
+  const left = MARGIN + 18;
+  const right = tableX - 8 - (p.ys.length ? 16 : 0);
+  const bottom = BODY_BOTTOM - (p.xs.length ? 12 : 0);
+  const dimRoom = 10;
+  const availW = right - left;
+  const availH = bottom - top - dimRoom;
+  const n = drawingScale(p.widthMm, p.heightMm, availW, availH);
+  const k = 1 / n;
+  const pw = p.widthMm * k;
+  const ph = p.heightMm * k;
+  const px = left + (availW - pw) / 2;
+  const py = top + dimRoom + (availH - ph) / 2;
+
+  // door outline
+  ctx.strokeStyle = '#000';
+  ctx.fillStyle = '#000';
+  ctx.lineWidth = 0.5;
+  ctx.strokeRect(px, py, pw, ph);
+  // origin mark at the top-left corner
+  font(ctx, 2.6);
+  text(ctx, '0,0', px + 1, py + 2.5, 0);
+
+  // holes: thick outline, thin centre lines, number beside
+  for (const h of p.holes) {
+    const cx = px + h.cx * k;
+    const cy = py + h.cy * k;
+    const hw = (h.round ? h.round / 2 : (h.rect?.w ?? 0) / 2) * k;
+    const hh = (h.round ? h.round / 2 : (h.rect?.h ?? 0) / 2) * k;
+    ctx.lineWidth = 0.4;
+    ctx.strokeStyle = '#000';
+    ctx.beginPath();
+    if (h.round) ctx.arc(cx, cy, hw, 0, Math.PI * 2);
+    else ctx.rect(cx - hw, cy - hh, hw * 2, hh * 2);
+    ctx.stroke();
+    ctx.lineWidth = 0.1;
+    ctx.strokeStyle = '#555';
+    ctx.setLineDash([1.2, 0.5, 0.2, 0.5]);
+    ctx.beginPath();
+    const ext = 1.5;
+    ctx.moveTo(cx - hw - ext, cy);
+    ctx.lineTo(cx + hw + ext, cy);
+    ctx.moveTo(cx, cy - hh - ext);
+    ctx.lineTo(cx, cy + hh + ext);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#000';
+    // number in a small circle, up-right of the hole
+    const bx = cx + hw + 1.8;
+    const by = cy - hh - 1.8;
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(bx, by, 1.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 0.15;
+    ctx.stroke();
+    ctx.fillStyle = '#000';
+    font(ctx, 2.2, true);
+    text(ctx, String(h.no), bx, by + 0.1, 0, 'center');
+  }
+
+  // overall size
+  ctx.fillStyle = '#000';
+  const dy = py - 5;
+  ctx.lineWidth = 0.15;
+  ctx.beginPath();
+  ctx.moveTo(px, py - 1); ctx.lineTo(px, dy - 1.5);
+  ctx.moveTo(px + pw, py - 1); ctx.lineTo(px + pw, dy - 1.5);
+  ctx.stroke();
+  dimension(ctx, px, dy, px + pw, dy, `${p.widthMm}`);
+  const dx = px - 6;
+  ctx.lineWidth = 0.15;
+  ctx.beginPath();
+  ctx.moveTo(px - 1, py); ctx.lineTo(dx - 1.5, py);
+  ctx.moveTo(px - 1, py + ph); ctx.lineTo(dx - 1.5, py + ph);
+  ctx.stroke();
+  dimension(ctx, dx, py, dx, py + ph, `${p.heightMm}`);
+
+  // chain dimensions of the holes
+  const val = (a: number, b: number) => String(Math.round((b - a) * 10) / 10).replace('.', ',');
+  const below = py + ph + 6;
+  ctx.lineWidth = 0.12;
+  if (p.xs.length) {
+    ctx.beginPath();
+    for (const v of p.xs) {
+      ctx.moveTo(px + v * k, py + ph + 1);
+      ctx.lineTo(px + v * k, below + 1.5);
+    }
+    ctx.stroke();
+    for (let i = 0; i + 1 < p.xs.length; i++) dimension(ctx, px + p.xs[i] * k, below, px + p.xs[i + 1] * k, below, val(p.xs[i], p.xs[i + 1]));
+  }
+  const beside = px + pw + 6;
+  ctx.lineWidth = 0.12;
+  if (p.ys.length) {
+    ctx.beginPath();
+    for (const v of p.ys) {
+      ctx.moveTo(px + pw + 1, py + v * k);
+      ctx.lineTo(beside + 1.5, py + v * k);
+    }
+    ctx.stroke();
+    for (let i = 0; i + 1 < p.ys.length; i++) dimension(ctx, beside, py + p.ys[i] * k, beside, py + p.ys[i + 1] * k, val(p.ys[i], p.ys[i + 1]));
+  }
+
+  // hole table
+  let y = top;
+  font(ctx, 3.6, true);
+  text(ctx, 'BẢNG LỖ KHOÉT', tableX, y - 3, HOLE_W);
+  ctx.lineWidth = 0.25;
+  let x = tableX;
+  for (const c of HOLE_COLUMNS) {
+    ctx.fillStyle = '#f2f2f2';
+    ctx.fillRect(x, y, c.width, 7);
+    ctx.fillStyle = '#000';
+    ctx.strokeRect(x, y, c.width, 7);
+    font(ctx, 3, true);
+    text(ctx, c.title, x + PAD, y + 3.5, c.width - 2 * PAD, 'center');
+    x += c.width;
+  }
+  y += 7;
+  font(ctx, 2.9);
+  for (const row of p.rows) {
+    x = tableX;
+    HOLE_COLUMNS.forEach((c, i) => {
+      ctx.strokeRect(x, y, c.width, LEGEND_ROW_H);
+      text(ctx, row[i] ?? '', x + PAD, y + LEGEND_ROW_H / 2, c.width - 2 * PAD, c.align ?? 'left');
+      x += c.width;
+    });
+    y += LEGEND_ROW_H;
+  }
+  font(ctx, 2.8);
+  ctx.fillStyle = '#333';
+  const notes = [
+    'Ghi chú:',
+    '- Nhìn từ phía trước cửa. Gốc toạ độ (0,0): góc trên-trái cửa.',
+    '- X tâm, Y tâm: khoảng cách từ gốc tới tâm lỗ, mm.',
+    '- Lỗ tròn ghi kích thước theo tâm; lỗ chữ nhật theo mép.',
+  ];
+  notes.forEach((t, i) => text(ctx, t, tableX, y + 5 + i * 4, HOLE_W));
+  ctx.fillStyle = '#000';
+
+  font(ctx, 5, true);
+  text(ctx, `BẢN VẼ KHOÉT LỖ CỬA: ${p.name}`, MARGIN + 4, BODY_TOP, 0);
+  font(ctx, 3.6);
+  text(
+    ctx,
+    `Cửa ${p.widthMm} × ${p.heightMm} mm  ·  ${p.holes.length} lỗ  ·  Tỷ lệ 1:${n}  ·  Đơn vị: mm`,
+    MARGIN + 4,
+    BODY_TOP,
+    REPORT_W - 2 * MARGIN - 8,
+    'right',
+  );
+  return { dataUrl: canvas.toDataURL('image/png'), scale: n };
+}
+
+/** Hole table rows that fit beside the cut-out drawing (room left for the notes under it). */
+export const HOLE_ROWS = LEGEND_ROWS - 5;

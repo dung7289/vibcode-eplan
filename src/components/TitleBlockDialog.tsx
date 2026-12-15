@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { useStore } from '../store';
 import {
   AUTO_FIELDS,
+  DEFAULT_TEMPLATE_ID,
+  LOGO_FIELD,
+  cellImage,
   INFO_FIELDS,
   TB_H,
   TB_W,
@@ -33,6 +36,11 @@ function readImage(file: File): Promise<string> {
     r.onerror = () => reject(r.error);
     r.readAsDataURL(file);
   });
+}
+
+/** Read-only preview of a title block (new project dialog). */
+export function TitleBlockPreview({ tpl, values, k }: { tpl: TitleBlockTemplate; values: Record<string, string>; k: number }) {
+  return <Preview k={k} tpl={tpl} values={values} selected={null} editable={false} onSelect={() => {}} onChangeCell={() => {}} />;
 }
 
 function Preview({
@@ -81,6 +89,7 @@ function Preview({
     <div className="tb-preview" style={{ width: TB_W * K, height: TB_H * K }} onPointerDown={() => onSelect(null)}>
       {tpl.cells.map((c) => {
         const caption = c.caption ? fillText(c.caption, values) : '';
+        const pic = cellImage(c.image, values);
         return (
           <div
             key={c.id}
@@ -90,19 +99,21 @@ function Preview({
             onPointerMove={move}
             onPointerUp={end}
           >
-            {c.image && <img src={c.image} alt="" draggable={false} />}
+            {pic.src && <img src={pic.src} alt="" draggable={false} />}
             {caption && <span className="tb-caption">{caption}</span>}
             <span
               className="tb-text"
               style={{
                 fontSize: c.size * K,
                 fontWeight: c.bold ? 700 : 400,
+                fontStyle: c.italic ? 'italic' : 'normal',
+                textDecoration: c.underline ? 'underline' : 'none',
                 textAlign: c.align ?? 'center',
                 justifyContent: c.align === 'left' ? 'flex-start' : c.align === 'right' ? 'flex-end' : 'center',
                 paddingTop: caption ? 7 : 0,
               }}
             >
-              {fillText(c.text, values)}
+              {pic.hidesText ? '' : fillText(c.text, values)}
             </span>
             {editable && selected === c.id && (
               <span className="tb-handle" onPointerDown={(e) => start(e, c, 'size')} onPointerMove={move} onPointerUp={end} />
@@ -178,11 +189,22 @@ function CellEditor({
           <input type="checkbox" checked={!!cell.bold} onChange={(e) => onChange({ bold: e.target.checked })} /> Đậm
         </label>
         <label className="tb-check">
+          <input type="checkbox" checked={!!cell.italic} onChange={(e) => onChange({ italic: e.target.checked || undefined })} /> Nghiêng
+        </label>
+        <label className="tb-check">
+          <input type="checkbox" checked={!!cell.underline} onChange={(e) => onChange({ underline: e.target.checked || undefined })} /> Gạch chân
+        </label>
+        <label className="tb-check">
           <input type="checkbox" checked={cell.border !== false} onChange={(e) => onChange({ border: e.target.checked ? undefined : false })} /> Viền
         </label>
       </div>
       <div className="tb-row">
         <button onClick={() => imgRef.current?.click()}>{cell.image ? 'Đổi ảnh' : 'Chèn ảnh (logo, chữ ký)'}</button>
+        {cell.image !== `{${LOGO_FIELD}}` && (
+          <button title="Ô hiện logo khai báo trong thông tin dự án; chữ của ô hiện khi dự án chưa có logo" onClick={() => onChange({ image: `{${LOGO_FIELD}}` })}>
+            Dùng logo của dự án
+          </button>
+        )}
         {cell.image && <button onClick={() => onChange({ image: undefined })}>Bỏ ảnh</button>}
         <input
           ref={imgRef}
@@ -207,6 +229,43 @@ function CellEditor({
         </button>
       </div>
     </div>
+  );
+}
+
+/** Company logo of the project: shown by every title block cell whose picture is {LOGO}. */
+export function LogoField({ value, onChange }: { value: string | undefined; onChange: (v: string | undefined) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <label className="tb-logo">
+      Logo công ty
+      <span className="tb-logo-row">
+        {value ? <img src={value} alt="Logo" /> : <span className="tb-logo-empty">Chưa có logo</span>}
+        <button type="button" onClick={() => ref.current?.click()}>
+          {value ? 'Đổi logo' : 'Chọn ảnh logo…'}
+        </button>
+        {value && (
+          <button type="button" onClick={() => onChange(undefined)}>
+            Bỏ
+          </button>
+        )}
+      </span>
+      <input
+        ref={ref}
+        type="file"
+        accept="image/png,image/jpeg,image/svg+xml,image/gif,image/webp"
+        hidden
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          if (f.size > 1.5 * 1024 * 1024) {
+            alert('Ảnh lớn quá 1,5 MB. Hãy dùng ảnh logo nhỏ hơn.');
+            return;
+          }
+          onChange(await readImage(f));
+        }}
+      />
+    </label>
   );
 }
 
@@ -241,7 +300,10 @@ export function TitleBlockDialog({ onClose }: { onClose: () => void }) {
   const values = titleValues(project, sheetIndex, today);
   const info = project.titleInfo ?? {};
   const allFields = [...new Set([...Object.keys(INFO_FIELDS), ...Object.keys(AUTO_FIELDS), ...Object.keys(info)])];
-  const usedFields = templateFields(tpl).filter((k) => !(k in AUTO_FIELDS) || k === 'DATE');
+  const tplFields = templateFields(tpl);
+  // {SHEET_NO} is made of the drawing prefix and the page number.
+  if (tplFields.includes('SHEET_NO')) tplFields.push('DRAWING_NO');
+  const usedFields = tplFields.filter((k) => !(k in AUTO_FIELDS) || k === 'DATE');
   const infoKeys = [...new Set([...usedFields, ...Object.keys(INFO_FIELDS)])];
   const cell = tpl.cells.find((c) => c.id === selected) ?? null;
   const ownIds = new Set((project.titleBlocks ?? []).map((t) => t.id));
@@ -303,7 +365,7 @@ export function TitleBlockDialog({ onClose }: { onClose: () => void }) {
           <label className="tb-grow">
             Mẫu của cả dự án
             <select
-              value={project.titleBlockId ?? templates[0].id}
+              value={project.titleBlockId ?? DEFAULT_TEMPLATE_ID}
               onChange={(e) => {
                 setTitleBlock({ titleBlockId: e.target.value });
                 setEditId(e.target.value);
@@ -344,7 +406,11 @@ export function TitleBlockDialog({ onClose }: { onClose: () => void }) {
               {fieldLabel('PROJECT')}
               <input value={project.name} onChange={(e) => useStore.setState({ project: { ...project, name: e.target.value } })} />
             </label>
-            {infoKeys.map((k) => (
+            <LogoField value={info[LOGO_FIELD]} onChange={(v) => {
+              const { [LOGO_FIELD]: _old, ...rest } = info;
+              setTitleBlock({ titleInfo: v ? { ...rest, [LOGO_FIELD]: v } : rest });
+            }} />
+            {infoKeys.filter((k) => k !== LOGO_FIELD).map((k) => (
               <label key={k} className={usedFields.includes(k) ? '' : 'tb-unused'} title={usedFields.includes(k) ? '' : 'Mẫu đang xem không dùng trường này'}>
                 {fieldLabel(k)}
                 <input

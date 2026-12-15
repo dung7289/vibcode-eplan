@@ -3,10 +3,12 @@ import { v4 as uuid } from 'uuid';
 import type {
   ActiveTab,
   DeviceInstance,
+  DimRef,
   LibraryPart,
   NumberingSettings,
   PanelSheet,
   PaperSetting,
+  PartGraphic,
   PowerCableSettings,
   Project,
   SchematicSheet,
@@ -21,8 +23,8 @@ import { applyAutoConnect, pairKey, placedPins, symbolBox } from './autoConnect'
 import { applyPotentialNumbers, fillConnectionNumbers, wireNets } from './connections';
 import { DEFAULT_CABLE, applyPowerCables } from './powerCable';
 import type { TerminalPlacement } from './terminalInsert';
-import { isStaged, syncLayout } from './layoutSync';
-import { mountOf } from './panelArrange';
+import { isStaged, moveToMount, syncLayout } from './layoutSync';
+import { deviceMount, mountOf } from './panelArrange';
 import { nextStarts, plcAddress, type PlcStarts } from './plcAddress';
 import { findPart, partDeviceType, partLetter, partSymbols, withProjectPart } from './partLibrary';
 import {
@@ -135,6 +137,12 @@ interface Store {
   moveDevices: (panelId: string, ids: string[], dxMm: number, dyMm: number) => void;
   updateDevice: (panelId: string, id: string, patch: Partial<DeviceInstance>) => void;
   removeDevices: (panelId: string, ids: string[]) => void;
+  /**
+   * Tick / untick "mounted on the door" for layout devices (any sheet): a device that ends up on the
+   * wrong sheet moves to the waiting area of its panel's door (made if needed) or of the plate.
+   * `follow`: show the sheet the (first) device is now on.
+   */
+  setOnDoor: (ids: string[], onDoor: boolean, follow?: boolean) => void;
   /** Turn on/off creating layout parts from the wiring diagram. */
   setLayoutSync: (on: boolean) => void;
   /** Create again the layout part of a diagram tag that was deleted. */
@@ -143,6 +151,11 @@ interface Store {
 
   /** Replace the project parts library. */
   setPartLibrary: (parts: LibraryPart[]) => void;
+  /**
+   * The project's part `key` drawn on the layout with `graphic` (none: a plain box); with `size`
+   * the part and every device of it take that footprint.
+   */
+  setPartGraphic: (key: string, graphic: PartGraphic | undefined, size?: { widthMm: number; heightMm: number }) => void;
   /** Put manufacturer part `key` on a diagram page: a black box with its connection points. */
   insertPart: (sheetId: string, key: string, x: number, y: number) => void;
   /** Put manufacturer part `key` in a panel at its real size. */
@@ -432,7 +445,7 @@ export const useStore = create<Store>((set) => ({
       const have = panels.find((p) => p.door && p.ofPanel === host.id);
       if (have) return { activePanelId: have.id, selection: null, selectedIds: [] };
       // Door parts still waiting beside the panel move to the door's waiting area.
-      const waits = (d: DeviceInstance) => mountOf(d.type) === 'door' && !!DEVICE_BY_TYPE[d.type] && isStaged(d, DEVICE_BY_TYPE[d.type], host);
+      const waits = (d: DeviceInstance) => deviceMount(d) === 'door' && !!DEVICE_BY_TYPE[d.type] && isStaged(d, DEVICE_BY_TYPE[d.type], host);
       const door: PanelSheet = {
         ...newPanelSheet(`${host.name} - Mặt cửa`),
         widthMm: host.widthMm,
@@ -494,7 +507,12 @@ export const useStore = create<Store>((set) => ({
     set((s) => {
       const src = s.project.panelSheets.find((p) => p.id === id);
       if (!src) return {};
-      const copy: PanelSheet = { ...src, id: uuid(), name: `${src.name} (bản sao)`, devices: cloneDevices(s.project, src.devices, 0, 0, s.project.panelSheets.length + 1) };
+      const devices = cloneDevices(s.project, src.devices, 0, 0, s.project.panelSheets.length + 1);
+      // measured dimensions stay tied to the copies of their devices (same order)
+      const newId = new Map(src.devices.map((d, i) => [d.id, devices[i]?.id ?? d.id]));
+      const reRef = (r?: DimRef) => (r && r.id !== 'panel' ? { ...r, id: newId.get(r.id) ?? r.id } : r);
+      const dims = src.dims?.map((d) => ({ ...d, id: uuid(), aRef: reRef(d.aRef), bRef: reRef(d.bRef) }));
+      const copy: PanelSheet = { ...src, id: uuid(), name: `${src.name} (bản sao)`, devices, dims };
       return {
         project: { ...s.project, panelSheets: [...s.project.panelSheets, copy] },
         activePanelId: copy.id,
@@ -781,6 +799,19 @@ export const useStore = create<Store>((set) => ({
 
   setPartLibrary: (parts) => set((s) => ({ project: { ...s.project, partLibrary: parts } })),
 
+  setPartGraphic: (key, graphic, size) =>
+    set((s) => {
+      const partLibrary = (s.project.partLibrary ?? []).map((p) => (p.key === key ? { ...p, graphic, ...size } : p));
+      const panelSheets = size
+        ? s.project.panelSheets.map((sh) =>
+            sh.devices.some((d) => d.part === key)
+              ? { ...sh, devices: sh.devices.map((d) => (d.part === key ? { ...d, widthMm: size.widthMm, heightMm: size.heightMm } : d)) }
+              : sh,
+          )
+        : s.project.panelSheets;
+      return { project: { ...s.project, partLibrary, panelSheets } };
+    }),
+
   insertPart: (sheetId, key, x, y) => {
     const s = useStore.getState();
     const part = findPart(s.project, key);
@@ -860,6 +891,27 @@ export const useStore = create<Store>((set) => ({
 
   updateDevice: (panelId, id, patch) =>
     set((s) => changePanel(s, panelId, (p) => ({ ...p, devices: p.devices.map((d) => (d.id === id ? { ...d, ...patch } : d)) }))),
+
+  setOnDoor: (ids, onDoor, follow) =>
+    set((s) => {
+      const pick = new Set(ids);
+      const flagged = s.project.panelSheets.map((p) =>
+        p.devices.some((d) => pick.has(d.id))
+          ? {
+              ...p,
+              devices: p.devices.map((d) =>
+                pick.has(d.id) ? { ...d, onDoor: (mountOf(d.type) === 'door') === onDoor ? undefined : onDoor } : d,
+              ),
+            }
+          : p,
+      );
+      const panelSheets = moveToMount(flagged, pick);
+      const now = follow ? panelSheets.find((p) => p.devices.some((d) => d.id === ids[0])) : undefined;
+      return {
+        project: { ...s.project, panelSheets },
+        ...(now && now.id !== s.activePanelId ? { activePanelId: now.id } : {}),
+      };
+    }),
 
   removeDevices: (panelId, ids) =>
     set((s) => {

@@ -6,10 +6,15 @@ import { frameGeom, paperLabel } from '../paper';
 import type { DeviceInstance, PanelSheet, PaperSetting } from '../types';
 import { cableList, panelLegend, terminalDiagram } from '../reports';
 import { layoutDimensions } from '../panelArrange';
+import { dimBounds, resolveDim } from '../panelDims';
 import { DEVICE_BY_TYPE, deviceBox } from '../data/deviceLibrary';
 import { isStaged } from '../layoutSync';
+import { cutoutText, doorHoles, holeDimensions } from '../cutout';
 import {
   cableSection,
+  HOLE_COLUMNS,
+  HOLE_ROWS,
+  renderCutoutPage,
   paginate,
   LEGEND_COLUMNS,
   LEGEND_ROWS,
@@ -24,6 +29,9 @@ import {
   type TableSection,
   type TocEntry,
 } from './reportPages';
+
+/** mm with a decimal comma: 112,5. */
+const fmt = (n: number) => String(Math.round(n * 10) / 10).replace('.', ',');
 
 function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -74,6 +82,14 @@ function panelCrop(panel: PanelSheet) {
     const def = DEVICE_BY_TYPE[d.type];
     if (!def || isStaged(d, def, panel)) continue;
     const b = deviceBox(d, def);
+    x1 = Math.min(x1, b.x1);
+    y1 = Math.min(y1, b.y1);
+    x2 = Math.max(x2, b.x2);
+    y2 = Math.max(y2, b.y2);
+  }
+  // measured dimensions must fit on the page too
+  for (const d of panel.dims ?? []) {
+    const b = dimBounds(resolveDim(d, panel));
     x1 = Math.min(x1, b.x1);
     y1 = Math.min(y1, b.y1);
     x2 = Math.max(x2, b.x2);
@@ -157,7 +173,22 @@ export async function exportProjectToPdf(): Promise<void> {
     const rest = legend.slice(LEGEND_ROWS);
     const sec: TableSection = { heading: `CHÚ THÍCH THIẾT BỊ ${panel.name} (tiếp)`, columns: LEGEND_COLUMNS, rows: rest };
     const more = rest.length ? paginate(sec) : [];
-    return { panel, legend: legend.slice(0, LEGEND_ROWS), parts: legend.filter((r) => r[0] || !r[2].startsWith('tổng dài')).reduce((n, r) => n + Number(r[3]), 0), sec, more };
+    // a door with holes also gets its cut-out drawing, its hole table going on after it if long
+    const holes = panel.door ? doorHoles(panel) : [];
+    const holeRows = holes.map((h) => [String(h.no), h.tag, h.label, cutoutText(h.cut), fmt(h.cx), fmt(h.cy)]);
+    const holeSec: TableSection = { heading: `BẢNG LỖ KHOÉT ${panel.name} (tiếp)`, columns: HOLE_COLUMNS, rows: holeRows.slice(HOLE_ROWS) };
+    const holeMore = holeSec.rows.length ? paginate(holeSec) : [];
+    return {
+      panel,
+      legend: legend.slice(0, LEGEND_ROWS),
+      parts: legend.filter((r) => r[0] || !r[2].startsWith('tổng dài')).reduce((n, r) => n + Number(r[3]), 0),
+      sec,
+      more,
+      holes,
+      holeRows: holeRows.slice(0, HOLE_ROWS),
+      holeSec,
+      holeMore,
+    };
   });
   const panelKind = (p: PanelSheet) => (p.door ? 'Mặt cửa tủ' : 'Bố trí tủ điện');
 
@@ -168,9 +199,11 @@ export async function exportProjectToPdf(): Promise<void> {
       title: sh.name,
       note: paperLabel(sh.paper),
     })),
-    ...panelPlans.flatMap(({ panel, more }) => [
+    ...panelPlans.flatMap(({ panel, more, holes, holeMore }) => [
       { kind: panelKind(panel), title: panel.name, note: `${panel.widthMm} × ${panel.heightMm} mm` },
       ...more.map((_, i) => ({ kind: 'Chú thích thiết bị', title: `${panel.name} (tiếp${more.length > 1 ? ` ${i + 1}` : ''})`, note: '' })),
+      ...(holes.length ? [{ kind: 'Bản vẽ khoét lỗ cửa', title: panel.name, note: `${holes.length} lỗ` }] : []),
+      ...holeMore.map((_, i) => ({ kind: 'Bảng lỗ khoét', title: `${panel.name} (tiếp${holeMore.length > 1 ? ` ${i + 1}` : ''})`, note: '' })),
     ]),
     ...terminalPages.map((t) => ({
       kind: 'Sơ đồ hàng kẹp',
@@ -278,6 +311,7 @@ export async function exportProjectToPdf(): Promise<void> {
             legend: plan.legend,
             xs,
             ys,
+            dims: panel.dims?.map((d) => resolveDim(d, panel)),
           },
           footer(String(page), `${panel.door ? 'Mặt cửa' : 'Bố trí tủ'}: ${panel.name}`),
         );
@@ -289,6 +323,33 @@ export async function exportProjectToPdf(): Promise<void> {
         reportPage(renderTablePage(plan.sec, rows, part, footer(String(page), `Chú thích thiết bị: ${panel.name}${part}`)));
         page++;
       });
+      if (plan.holes.length) {
+        const { xs, ys } = holeDimensions(panel, plan.holes);
+        const { dataUrl } = renderCutoutPage(
+          {
+            name: panel.name,
+            widthMm: panel.widthMm,
+            heightMm: panel.heightMm,
+            holes: plan.holes.map((h) => ({
+              no: h.no,
+              cx: h.cx,
+              cy: h.cy,
+              ...(h.cut.kind === 'round' ? { round: h.cut.d } : { rect: { w: h.cut.w, h: h.cut.h } }),
+            })),
+            rows: plan.holeRows,
+            xs,
+            ys,
+          },
+          footer(String(page), `Khoét lỗ cửa: ${panel.name}`),
+        );
+        reportPage(dataUrl);
+        page++;
+        plan.holeMore.forEach((rows, i) => {
+          const part = plan.holeMore.length > 1 ? ` (${i + 1}/${plan.holeMore.length})` : '';
+          reportPage(renderTablePage(plan.holeSec, rows, part, footer(String(page), `Bảng lỗ khoét: ${panel.name}${part}`)));
+          page++;
+        });
+      }
     }
 
     const reports = [

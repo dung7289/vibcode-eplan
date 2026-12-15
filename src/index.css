@@ -806,6 +806,25 @@ button.primary {
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 6px 10px;
 }
+.new-project-dialog {
+  width: min(820px, calc(100vw - 32px));
+}
+.tb-logo-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tb-logo-row img {
+  max-height: 34px;
+  max-width: 110px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  background: #fff;
+}
+.tb-logo-empty {
+  font-size: 12px;
+  color: #6b7280;
+}
 .tb-info .tb-unused {
   opacity: 0.55;
 }
@@ -1092,6 +1111,123 @@ button.primary {
   color: #4b5563;
 }
 
+/* ---- Part layout drawing from the maker's DXF ---- */
+.modal.part-dxf {
+  width: min(1100px, calc(100vw - 32px));
+}
+
+.part-lib-warn {
+  font-size: 12px;
+  color: #b45309;
+  margin: 2px 0;
+}
+
+.part-dxf-body {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 10px;
+  margin: 8px 0;
+}
+
+.part-dxf-sheet,
+.part-dxf-result {
+  height: min(52vh, 460px);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.part-dxf-sheet svg,
+.part-dxf-result svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.part-dxf-sheet svg {
+  cursor: crosshair;
+}
+
+.part-dxf-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #9ca3af;
+  font-size: 13px;
+  text-align: center;
+  padding: 12px;
+}
+
+.part-dxf-view {
+  fill: rgba(22, 163, 74, 0.04);
+  stroke: #16a34a;
+  stroke-dasharray: 4 3;
+  cursor: pointer;
+}
+
+.part-dxf-view:hover {
+  fill: rgba(22, 163, 74, 0.12);
+}
+
+.part-dxf-chosen {
+  fill: none;
+  stroke: #dc2626;
+  pointer-events: none;
+}
+
+.part-dxf-drag {
+  fill: rgba(37, 99, 235, 0.08);
+  stroke: #2563eb;
+  stroke-dasharray: 3 2;
+  pointer-events: none;
+}
+
+.part-dxf-footprint {
+  fill: none;
+  stroke: #f59e0b;
+  stroke-dasharray: 4 3;
+}
+
+.part-dxf-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+
+.part-dxf-num {
+  width: 72px;
+}
+
+.part-graphic-cell {
+  white-space: nowrap;
+}
+
+.graphic-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  margin-right: 4px;
+  background: #e5e7eb;
+  color: #4b5563;
+}
+
+.graphic-badge.dxf {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.graphic-badge.edz {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
 /* Tabs above the table under the diagram (wire list / PLC addresses). */
 .bottom-tabs {
   display: flex;
@@ -1298,4 +1434,145 @@ td.issue-info,
 }
 .issue-filter.active {
   outline: 2px solid currentColor;
+}
+
+.properties .check-row,
+.modal .check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* page navigator: project folder tree */
+.page-tree {
+  width: 200px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-bg);
+  border-right: 1px solid var(--border);
+  font-size: 12.5px;
+  min-height: 0;
+}
+.page-tree.collapsed {
+  width: 22px;
+  align-items: center;
+  padding-top: 4px;
+}
+.page-tree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+}
+.page-tree-toggle {
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.page-tree-body {
+  overflow: auto;
+  padding: 4px 0;
+  flex: 1;
+}
+.tree-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.tree-root {
+  font-weight: 600;
+  cursor: default;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree-folder {
+  padding-left: 12px;
+  font-weight: 500;
+}
+.tree-caret {
+  width: 10px;
+  color: #64748b;
+}
+.tree-count {
+  margin-left: auto;
+  color: #64748b;
+  font-size: 11px;
+}
+.tree-page {
+  padding-left: 34px;
+}
+.tree-page.tree-door {
+  padding-left: 48px;
+}
+.tree-page:hover {
+  background: rgba(37, 99, 235, 0.08);
+}
+.tree-page.active {
+  background: rgba(37, 99, 235, 0.16);
+  color: var(--accent);
+  font-weight: 600;
+}
+.tree-no {
+  min-width: 18px;
+  font-variant-numeric: tabular-nums;
+  color: #475569;
+  text-align: right;
+}
+.tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+.tree-rename {
+  margin-left: auto;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  visibility: hidden;
+}
+.tree-page:hover .tree-rename,
+.tree-page.active .tree-rename {
+  visibility: visible;
+}
+.tree-rename:hover {
+  color: var(--accent);
+}
+.page-tree-edit {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  padding: 1px 4px;
+}
+.tree-actions {
+  display: flex;
+  gap: 4px;
+  padding: 4px 8px 6px 34px;
+}
+
+.part-graphic-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.part-graphic-row .part-dim {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

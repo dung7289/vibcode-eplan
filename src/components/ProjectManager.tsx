@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { loadProjectFromFile } from '../persistence/projectFile';
+import { NewProjectDialog } from './NewProjectDialog';
 import {
   allowFolder,
   chooseFolder,
@@ -10,7 +11,6 @@ import {
   forgetFolder,
   importProject,
   listProjects,
-  newProject,
   openProject,
   useSaveStatus,
   type ProjectEntry,
@@ -35,6 +35,7 @@ export function ProjectManager({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [query, setQuery] = useState('');
+  const [showNew, setShowNew] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -70,6 +71,8 @@ export function ProjectManager({ onClose }: { onClose: () => void }) {
   }
 
   const shown = (rows ?? []).filter((r) => r.name.toLowerCase().includes(query.trim().toLowerCase()));
+
+  if (showNew) return <NewProjectDialog onClose={() => setShowNew(false)} onDone={onClose} />;
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -130,7 +133,7 @@ export function ProjectManager({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="pm-actions">
-          <button className="primary" onClick={() => act(newProject, true)}>
+          <button className="primary" onClick={() => setShowNew(true)}>
             + Dự án mới
           </button>
           <button onClick={() => fileInputRef.current?.click()}>Mở file JSON…</button>

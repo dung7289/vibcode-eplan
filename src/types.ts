@@ -223,6 +223,13 @@ export interface DeviceInstance {
   manual?: boolean;
   /** Manufacturer part (LibraryPart.key): order number in the BOM, real size. */
   part?: string;
+  /**
+   * Mounted on the panel door (front face): true / false chosen by the user,
+   * undefined = by its kind (lamps, buttons, switches, meters, HMI go on the door).
+   */
+  onDoor?: boolean;
+  /** Door cut-out typed by the user: "Ø22,5" (round) or "68x68" (rectangle); empty = by its kind. */
+  cutout?: string;
 }
 
 export interface PanelSheet {
@@ -235,6 +242,34 @@ export interface PanelSheet {
   door?: boolean;
   /** For a door: the panel it closes. */
   ofPanel?: string;
+  /** Dimension lines the user placed with the measure tool (mm, panel coordinates). */
+  dims?: PanelDim[];
+}
+
+/**
+ * A measured dimension between points a and b. 'h' = horizontal distance with the dimension
+ * line at y = ay + pos; 'v' = vertical distance with the line at x = ax + pos; 'a' = true
+ * distance along a→b, the line offset by pos to the left of a→b.
+ * aRef / bRef tie a point to a device (or the panel): the dimension follows it when it is moved
+ * or resized; ax..by then hold the last known position (used if the device is deleted).
+ */
+export interface PanelDim {
+  id: string;
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+  kind: 'h' | 'v' | 'a';
+  pos: number;
+  aRef?: DimRef;
+  bRef?: DimRef;
+}
+
+/** Point on a device's box: fx / fy = 0 left/top, 0.5 middle, 1 right/bottom. id 'panel' = the panel. */
+export interface DimRef {
+  id: string;
+  fx: number;
+  fy: number;
 }
 
 export interface BomRow {
@@ -297,6 +332,28 @@ export interface LibraryPart {
   /** File it came from. */
   source?: string;
   importedAt?: string;
+  /** Front view of the real device, drawn in the panel layout instead of the generic shape. */
+  graphic?: PartGraphic;
+}
+
+/**
+ * Front view of a manufacturer part at its real size: millimetres from the top-left corner,
+ * y pointing down. From the maker's DXF drawing (the exact one) or the EPLAN panel-layout
+ * macro in the .edz.
+ */
+export interface PartGraphic {
+  /** Size of the view (mm). */
+  w: number;
+  h: number;
+  src: 'dxf' | 'edz';
+  /** File it came from. */
+  file?: string;
+  /** Polylines: x1, y1, x2, y2 … */
+  lines: number[][];
+  /** Arcs and circles: cx, cy, r, start, end (degrees, drawn clockwise on screen from start to end). */
+  arcs: number[][];
+  /** x, y: left end of the base line; h: font size (mm); r: degrees clockwise. Lines split at \n. */
+  texts: { x: number; y: number; s: string; h: number; r?: number }[];
 }
 
 /**
@@ -351,10 +408,12 @@ export interface TitleBlockCell {
   /** Text height in mm. */
   size: number;
   bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
   align?: 'left' | 'center' | 'right';
   /** Draw the box outline (default true). */
   border?: boolean;
-  /** Picture (logo, signature) as a data URL, fitted into the box. */
+  /** Picture (logo, signature) as a data URL, or {LOGO}: the project's logo; fitted into the box. */
   image?: string;
 }
 

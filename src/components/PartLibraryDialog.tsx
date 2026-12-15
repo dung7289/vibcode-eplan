@@ -7,11 +7,13 @@ import {
   loadGlobalParts,
   mergeParts,
   partDeviceType,
+  refreshedPart,
   setGlobalParts,
   useGlobalParts,
   usedPartKeys,
   type PartScope,
 } from '../partLibrary';
+import { PartDxfDialog, graphicLabel, savePartGraphic } from './PartDxfDialog';
 
 const LAYOUT_KINDS = DEVICE_LIBRARY.filter((d) => !d.resizable && !d.noBom);
 
@@ -31,6 +33,7 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
   const [note, setNote] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [dxfFor, setDxfFor] = useState<string | null>(null);
 
   useEffect(() => {
     void loadGlobalParts();
@@ -60,7 +63,7 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
         // (newer data: which edge each point is on, PLC kinds).
         const byKey = new Map(parts.map((p) => [p.key, p]));
         if (scope === 'global' && projectParts.some((p) => byKey.has(p.key))) {
-          setPartLibrary(projectParts.map((p) => byKey.get(p.key) ?? p));
+          setPartLibrary(projectParts.map((p) => (byKey.has(p.key) ? refreshedPart(p, byKey.get(p.key)!) : p)));
         }
         setNote(
           `Đã nhập ${parts.length} linh kiện vào ${scope === 'project' ? 'thư viện dự án' : 'thư viện chung'}: ${parts
@@ -86,6 +89,15 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
     save(scope, list.filter((x) => x.key !== p.key));
   }
 
+  function openDxf(p: LibraryPart) {
+    setDxfFor(p.key);
+  }
+
+  function dropGraphic(p: LibraryPart) {
+    if (!window.confirm(`Bỏ hình layout của ${p.orderNr} (cả thư viện dự án và thư viện chung)? Thiết bị sẽ vẽ bằng khối chữ nhật.`)) return;
+    savePartGraphic(p.key, undefined);
+  }
+
   function copyOver(p: LibraryPart) {
     if (scope === 'project') setGlobalParts(mergeParts(globalParts, [p]));
     else setPartLibrary(mergeParts(projectParts, [p]));
@@ -93,6 +105,7 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
+    <>
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal part-library">
         <h3>Thư viện linh kiện hãng</h3>
@@ -152,6 +165,7 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
                 <th>Chân</th>
                 <th>Chữ DT</th>
                 <th>Vẽ trên layout như</th>
+                <th title="Hình mặt trước vẽ trên layout tủ: từ bản vẽ DXF của hãng (chuẩn nhất) hoặc từ file EDZ">Hình layout</th>
                 <th />
               </tr>
             </thead>
@@ -195,6 +209,17 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
                       ))}
                     </select>
                   </td>
+                  <td className="part-graphic-cell" title={graphicLabel(p.graphic)}>
+                    <span className={`graphic-badge ${p.graphic?.src ?? ''}`}>{p.graphic ? p.graphic.src.toUpperCase() : 'Khối'}</span>
+                    <button className="small" onClick={() => openDxf(p)} title="Lấy hình mặt trước từ bản vẽ DXF của hãng">
+                      DXF…
+                    </button>
+                    {p.graphic && (
+                      <button className="small" onClick={() => dropGraphic(p)} title="Bỏ hình: vẽ bằng khối chữ nhật">
+                        ✕
+                      </button>
+                    )}
+                  </td>
                   <td className="part-actions">
                     <button className="small" onClick={() => copyOver(p)} title={scope === 'project' ? 'Chép sang thư viện chung (dùng cho dự án khác)' : 'Chép vào thư viện dự án'}>
                       {scope === 'project' ? '→ Chung' : '→ Dự án'}
@@ -207,7 +232,7 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
               ))}
               {shown.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="empty-row">
+                  <td colSpan={9} className="empty-row">
                     {list.length ? 'Không có linh kiện khớp.' : 'Chưa có linh kiện. Bấm "Nhập file" hoặc kéo thả file .edz vào đây.'}
                   </td>
                 </tr>
@@ -224,5 +249,7 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
+    {dxfFor && <PartDxfDialog partKey={dxfFor} onClose={() => setDxfFor(null)} />}
+    </>
   );
 }

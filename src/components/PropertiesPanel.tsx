@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import { useStore } from '../store';
+import { useShallow } from 'zustand/react/shallow';
+import { DEVICE_BY_TYPE } from '../data/deviceLibrary';
+import { deviceMount } from '../panelArrange';
 import { defOf, TERMINAL_CATEGORY } from '../data/symbolLibrary';
 import { PX_PER_MM } from './SheetFrame';
 import { CrossRefPanel } from './CrossRefPanel';
@@ -128,6 +131,7 @@ export function PropertiesPanel({ sheetId }: { sheetId: string }) {
         {def.tagPrefix && !def.devicePoint && !def.plcPoint && !def.potential && (
           <PartPicker value={symbol.part} onChange={(key) => assignPart({ kind: 'symbol', sheetId, id: symbol.id }, key)} />
         )}
+        {def.tagPrefix && !def.devicePoint && !def.plcPoint && !def.potential && <DoorMountField tag={symbol.tag} />}
         {def.resizable && symbol.part && <BoxAddressFields sheet={sheet} box={symbol} />}
         {def.resizable && (
           <>
@@ -212,5 +216,25 @@ export function PropertiesPanel({ sheetId }: { sheetId: string }) {
         </button>
       </div>
     </div>
+  );
+}
+
+/** "Mounted on the door" of the layout part with this tag (the wiring diagram's device). */
+function DoorMountField({ tag }: { tag: string }) {
+  const devices = useStore(
+    useShallow((s) =>
+      s.project.panelSheets.flatMap((p) => p.devices.filter((d) => d.tag === tag && tag && DEVICE_BY_TYPE[d.type] && !DEVICE_BY_TYPE[d.type].noBom)),
+    ),
+  );
+  const setOnDoor = useStore((s) => s.setOnDoor);
+  if (!devices.length) {
+    return <p className="palette-hint">Chưa có thiết bị {tag} trên layout tủ (bật "Đồng bộ layout" để tự tạo).</p>;
+  }
+  const on = devices.every((d) => deviceMount(d) === 'door');
+  return (
+    <label className="check-row" title="Thiết bị lắp trên cánh cửa tủ: tự sinh trên trang Mặt cửa của layout">
+      <input type="checkbox" checked={on} onChange={(e) => setOnDoor(devices.map((d) => d.id), e.target.checked)} /> Lắp trên mặt
+      tủ (cửa)
+    </label>
   );
 }

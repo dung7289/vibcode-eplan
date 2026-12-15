@@ -1,11 +1,12 @@
 import { v4 as uuid } from 'uuid';
 import type { CadDocument, CadEntity, CadLayer, CadLineType, CadPoint } from '../types/cad';
-import type { PanelSheet, SchematicSheet, SymbolInstance } from '../types';
+import type { DeviceInstance, PanelSheet, PartGraphic, SchematicSheet, SymbolInstance } from '../types';
 import { dimensionGeometry, getCadBounds, rectCorners, sampleArc, textWidth } from './cadGeometry';
 import { defOf } from '../data/symbolLibrary';
-import { DEVICE_BY_TYPE, deviceBox } from '../data/deviceLibrary';
+import { DEVICE_BY_TYPE, deviceBox, deviceSize } from '../data/deviceLibrary';
 import { getPinAbsolute, getPinLabel, rotatePoint, routeWire } from '../geometry';
 import { frameGeom, PX_PER_MM } from '../paper';
+import { doorHoles, holeBox } from '../cutout';
 
 /**
  * DXF engine (pure TypeScript): AutoCAD colour index, DXF → CadDocument reader (layers,
@@ -211,12 +212,101 @@ const LINETYPES: Record<string, CadLineType> = { DASHED: 'DASHED', HIDDEN: 'DASH
 
 export interface DxfParseResult {
   doc: CadDocument;
-  /** Entity kinds skipped (HATCH, SPLINE…), with counts. */
+  /** Entity kinds skipped (HATCH, SOLID…), with counts. */
   skipped: Record<string, number>;
+  /** $INSUNITS of the file (0 unitless, 1 inch, 4 mm, 5 cm, 6 m), when written. */
+  insUnits?: number;
+  /**
+   * Drawing scale read from the dimensions: measured value ÷ drawn length (2 on a 1:2 sheet),
+   * when the dimensions agree on one.
+   */
+  dimScale?: number;
 }
 
-export function parseDxfToCadDocument(text: string, name = 'Bản vẽ'): DxfParseResult {
+export interface DxfParseOptions {
+  /** false: leave out dimensions and leaders (a maker's drawing used as a device picture). */
+  annotations?: boolean;
+}
+
+/** Points along a SPLINE (control points with knots and weights, else its fit points). */
+function splinePoints(r: Rec): CadPoint[] {
+  const deg = Math.max(1, Math.round(num(r, 71, 3)));
+  const knots: number[] = [];
+  const weights: number[] = [];
+  const ctrl: CadPoint[] = [];
+  const fit: CadPoint[] = [];
+  let cc: CadPoint | null = null;
+  let fc: CadPoint | null = null;
+  for (const [c, v] of r.pairs) {
+    const n = parseFloat(v);
+    if (c === 40) knots.push(n);
+    else if (c === 41) weights.push(n);
+    else if (c === 10) ctrl.push((cc = { x: n, y: 0 }));
+    else if (c === 20 && cc) cc.y = n;
+    else if (c === 11) fit.push((fc = { x: n, y: 0 }));
+    else if (c === 21 && fc) fc.y = n;
+  }
+  const nc = ctrl.length;
+  if (nc <= deg || knots.length !== nc + deg + 1) return fit.length >= 2 ? fit : ctrl;
+  const w = weights.length === nc ? weights : ctrl.map(() => 1);
+  const t0 = knots[deg];
+  const t1 = knots[nc];
+  if (!(t1 > t0)) return ctrl;
+  const steps = Math.min(240, Math.max(8, (nc - deg) * 10));
+  const out: CadPoint[] = [];
+  for (let k = 0; k <= steps; k++) {
+    const t = k === steps ? t1 : t0 + ((t1 - t0) * k) / steps;
+    // Knot span holding t (the last non-empty one at the end).
+    let s = deg;
+    for (let i = deg; i < nc; i++) if (knots[i] <= t && knots[i] < knots[i + 1]) s = i;
+    // de Boor in homogeneous coordinates.
+    const d = Array.from({ length: deg + 1 }, (_, j) => {
+      const p = ctrl[j + s - deg];
+      const wj = w[j + s - deg];
+      return { x: p.x * wj, y: p.y * wj, w: wj };
+    });
+    for (let q = 1; q <= deg; q++) {
+      for (let j = deg; j >= q; j--) {
+        const i = j + s - deg;
+        const den = knots[i + deg + 1 - q] - knots[i];
+        const a = den ? (t - knots[i]) / den : 0;
+        d[j] = { x: (1 - a) * d[j - 1].x + a * d[j].x, y: (1 - a) * d[j - 1].y + a * d[j].y, w: (1 - a) * d[j - 1].w + a * d[j].w };
+      }
+    }
+    const e = d[deg];
+    if (e.w) out.push({ x: e.x / e.w, y: e.y / e.w });
+  }
+  return out;
+}
+
+/** Measured ÷ drawn length of the linear dimensions, when most agree. */
+function dimensionScale(recs: Rec[]): number | undefined {
+  const ratios: number[] = [];
+  for (const r of recs) {
+    if (r.type !== 'DIMENSION') continue;
+    const kind = num(r, 70) & 7;
+    if (kind > 1) continue;
+    let measured = num(r, 42, NaN);
+    if (!Number.isFinite(measured)) {
+      const m = /^\s*[ØR]?\s*(\d+(?:[.,]\d+)?)\s*$/.exec(str(r, 1));
+      measured = m ? parseFloat(m[1].replace(',', '.')) : NaN;
+    }
+    const dx = num(r, 14) - num(r, 13);
+    const dy = num(r, 24) - num(r, 23);
+    const a = (num(r, 50) * Math.PI) / 180;
+    const drawn = kind === 1 ? Math.hypot(dx, dy) : Math.abs(dx * Math.cos(a) + dy * Math.sin(a));
+    if (measured > 0 && drawn > 1e-6) ratios.push(measured / drawn);
+  }
+  if (!ratios.length) return undefined;
+  ratios.sort((a, b) => a - b);
+  const mid = ratios[Math.floor(ratios.length / 2)];
+  const agree = ratios.filter((x) => Math.abs(x / mid - 1) < 0.02).length;
+  return agree >= ratios.length / 2 ? mid : undefined;
+}
+
+export function parseDxfToCadDocument(text: string, name = 'Bản vẽ', opts: DxfParseOptions = {}): DxfParseResult {
   const sections = sectionsOf(pairsOf(text));
+  const unitsMatch = /\$INSUNITS\s*\r?\n\s*70\s*\r?\n\s*(\d+)/.exec(text.slice(0, 200000));
   const layers = new Map<string, CadLayer>();
   const skipped: Record<string, number> = {};
 
@@ -423,8 +513,13 @@ export function parseDxfToCadDocument(text: string, name = 'Bản vẽ'): DxfPar
           });
           break;
         }
+        case 'SPLINE': {
+          pushPoly(splinePoints(r), !!(num(r, 70) & 1));
+          break;
+        }
         case 'INSERT':
         case 'DIMENSION': {
+          if (r.type === 'DIMENSION' && opts.annotations === false) break;
           const bname = str(r, 2);
           const blk = blocks.get(bname);
           if (!blk || depth > 8) {
@@ -477,6 +572,8 @@ export function parseDxfToCadDocument(text: string, name = 'Bản vẽ'): DxfPar
   return {
     doc: { name, units: 'mm', layers: list, entities: out, activeLayer: list.find((l) => l.name === '0') ? '0' : list[0].name },
     skipped,
+    insUnits: unitsMatch ? Number(unitsMatch[1]) : undefined,
+    dimScale: dimensionScale(sections.get('ENTITIES') ?? []),
   };
 }
 
@@ -913,7 +1010,57 @@ export function exportSchematicPageToDxf(sheet: SchematicSheet): string {
 }
 
 /** Panel layout page (mm, from its top-left) as a CAD drawing (Y up). */
-export function panelSheetToCadDocument(panel: PanelSheet): CadDocument {
+/**
+ * A device's real front (its part's drawing) placed like the device: kept in proportion and
+ * centred in its box, turned with it; DXF coordinates (Y up, sheet height H).
+ */
+function graphicEntities(d: DeviceInstance, w: number, h: number, g: PartGraphic, H: number): CadEntity[] {
+  const s = Math.min(w / g.w, h / g.h);
+  if (!(s > 0)) return [];
+  const ox = (w - g.w * s) / 2 - w / 2;
+  const oy = (h - g.h * s) / 2 - h / 2;
+  const th = ((d.rotation ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(th);
+  const sin = Math.sin(th);
+  const cx = d.xMm + w / 2;
+  const cy = d.yMm + h / 2;
+  /** Graphic point → DXF point. */
+  const at = (gx: number, gy: number): CadPoint => {
+    const u = ox + gx * s;
+    const v = oy + gy * s;
+    return { x: cx + u * cos - v * sin, y: H - (cy + u * sin + v * cos) };
+  };
+  const out: CadEntity[] = [];
+  for (const l of g.lines) {
+    const points: CadPoint[] = [];
+    for (let i = 0; i < l.length; i += 2) points.push(at(l[i], l[i + 1]));
+    if (points.length === 2) out.push({ id: uuid(), type: 'line', layer: 'DEVICES', x1: points[0].x, y1: points[0].y, x2: points[1].x, y2: points[1].y });
+    else out.push({ id: uuid(), type: 'polyline', layer: 'DEVICES', points, closed: false });
+  }
+  const rot = d.rotation ?? 0;
+  for (const [x, y, r, a0, a1] of g.arcs) {
+    const c = at(x, y);
+    if (a1 - a0 >= 359.99) out.push({ id: uuid(), type: 'circle', layer: 'DEVICES', cx: c.x, cy: c.y, r: r * s });
+    // Clockwise on screen (Y down) from a0 to a1 = counter-clockwise (Y up) from −a1 to −a0.
+    else out.push({ id: uuid(), type: 'arc', layer: 'DEVICES', cx: c.x, cy: c.y, r: r * s, startAngle: -(a1 + rot), endAngle: -(a0 + rot) });
+  }
+  for (const t of g.texts) {
+    const tr = ((t.r ?? 0) * Math.PI) / 180;
+    t.s.split('\n').forEach((row, i) => {
+      if (!row.trim()) return;
+      // Next rows further down, across the text's own direction.
+      const p = at(t.x - Math.sin(tr) * i * t.h * 1.2, t.y + Math.cos(tr) * i * t.h * 1.2);
+      out.push({ id: uuid(), type: 'text', layer: 'DEVICE_TEXT', x: p.x, y: p.y, text: row, height: t.h * s * 0.72, rotation: -((t.r ?? 0) + rot) });
+    });
+  }
+  return out;
+}
+
+/**
+ * Panel layout as a CAD drawing (Y up, origin at the plate's bottom-left). `graphicOf`: the
+ * real front of a device's part, drawn in place of its box.
+ */
+export function panelSheetToCadDocument(panel: PanelSheet, graphicOf?: (d: DeviceInstance) => PartGraphic | undefined): CadDocument {
   const H = panel.heightMm;
   const ents: CadEntity[] = [{ id: uuid(), type: 'rect', layer: 'PLATE', x: 0, y: 0, width: panel.widthMm, height: H }];
   for (const d of panel.devices) {
@@ -922,11 +1069,17 @@ export function panelSheetToCadDocument(panel: PanelSheet): CadDocument {
     const b = deviceBox(d, def);
     const y = H - b.y2;
     const layer = def.body === 'duct' ? 'DUCT' : def.body === 'rail' ? 'DIN_RAIL' : 'DEVICES';
-    ents.push({ id: uuid(), type: 'rect', layer, x: b.x1, y, width: b.x2 - b.x1, height: b.y2 - b.y1 });
+    const g = layer === 'DEVICES' && def.body !== 'line' && def.body !== 'text' ? graphicOf?.(d) : undefined;
+    if (g) {
+      const { widthMm, heightMm } = deviceSize(d, def);
+      ents.push(...graphicEntities(d, widthMm, heightMm, g, H));
+    } else ents.push({ id: uuid(), type: 'rect', layer, x: b.x1, y, width: b.x2 - b.x1, height: b.y2 - b.y1 });
     if (d.tag?.trim() && layer === 'DEVICES') {
       const h = Math.max(1.5, Math.min(3.5, ((b.x2 - b.x1) / Math.max(2, d.tag.length)) * 1.1));
       const w = textWidth(d.tag, h);
-      ents.push({ id: uuid(), type: 'text', layer: 'TEXT', x: (b.x1 + b.x2) / 2 - w / 2, y: y + (b.y2 - b.y1) / 2 - h / 2, text: d.tag.trim(), height: h });
+      // Over a drawn front the tag goes under the device (as on screen), else in its middle.
+      const ty = g ? y - h - 2 : y + (b.y2 - b.y1) / 2 - h / 2;
+      ents.push({ id: uuid(), type: 'text', layer: 'TEXT', x: (b.x1 + b.x2) / 2 - w / 2, y: ty, text: d.tag.trim(), height: h });
     }
   }
   ents.push({ id: uuid(), type: 'dimension', layer: 'DIMENSION', x1: 0, y1: H, x2: panel.widthMm, y2: H, offset: 30 });
@@ -936,10 +1089,44 @@ export function panelSheetToCadDocument(panel: PanelSheet): CadDocument {
     { name: 'DUCT', color: '#808080', visible: true, locked: false, lineType: 'DASHED' },
     { name: 'DIN_RAIL', color: '#00ffff', visible: true, locked: false, lineType: 'CENTER' },
     { name: 'DEVICES', color: '#00ff00', visible: true, locked: false, lineType: 'CONTINUOUS' },
+    { name: 'DEVICE_TEXT', color: '#ffffff', visible: true, locked: false, lineType: 'CONTINUOUS' },
     { name: 'TEXT', color: '#ffff00', visible: true, locked: false, lineType: 'CONTINUOUS' },
     { name: 'DIMENSION', color: '#ff00ff', visible: true, locked: false, lineType: 'CONTINUOUS' },
   ];
   return { name: panel.name, units: 'mm', layers, entities: ents, activeLayer: 'DEVICES' };
+}
+
+/**
+ * Cut-out drawing of a door for the CNC / laser (Y up, origin at the door's bottom-left):
+ * layer CUTOUT holds only the holes (circles, closed rectangles), so it can be cut as it is;
+ * DOOR the outline, CENTER the centre marks, TEXT the hole numbers, DIMENSION the overall size.
+ */
+export function doorCutoutToCadDocument(door: PanelSheet): CadDocument {
+  const H = door.heightMm;
+  const ents: CadEntity[] = [{ id: uuid(), type: 'rect', layer: 'DOOR', x: 0, y: 0, width: door.widthMm, height: H }];
+  for (const h of doorHoles(door)) {
+    const cx = h.cx;
+    const cy = H - h.cy;
+    const b = holeBox(h);
+    if (h.cut.kind === 'round') ents.push({ id: uuid(), type: 'circle', layer: 'CUTOUT', cx, cy, r: h.cut.d / 2 });
+    else ents.push({ id: uuid(), type: 'rect', layer: 'CUTOUT', x: b.x1, y: H - b.y2, width: h.cut.w, height: h.cut.h });
+    const hw = (b.x2 - b.x1) / 2 + 3;
+    const hh = (b.y2 - b.y1) / 2 + 3;
+    ents.push({ id: uuid(), type: 'line', layer: 'CENTER', x1: cx - hw, y1: cy, x2: cx + hw, y2: cy });
+    ents.push({ id: uuid(), type: 'line', layer: 'CENTER', x1: cx, y1: cy - hh, x2: cx, y2: cy + hh });
+    const label = h.tag ? `${h.no} ${h.tag}` : String(h.no);
+    ents.push({ id: uuid(), type: 'text', layer: 'TEXT', x: cx + hw, y: cy + hh - 1, text: label, height: 3 });
+  }
+  ents.push({ id: uuid(), type: 'dimension', layer: 'DIMENSION', x1: 0, y1: H, x2: door.widthMm, y2: H, offset: 30 });
+  ents.push({ id: uuid(), type: 'dimension', layer: 'DIMENSION', x1: door.widthMm, y1: H, x2: door.widthMm, y2: 0, offset: 30 });
+  const layers: CadLayer[] = [
+    { name: 'DOOR', color: '#ffffff', visible: true, locked: false, lineType: 'CONTINUOUS' },
+    { name: 'CUTOUT', color: '#ff0000', visible: true, locked: false, lineType: 'CONTINUOUS' },
+    { name: 'CENTER', color: '#00ffff', visible: true, locked: false, lineType: 'CENTER' },
+    { name: 'TEXT', color: '#ffff00', visible: true, locked: false, lineType: 'CONTINUOUS' },
+    { name: 'DIMENSION', color: '#ff00ff', visible: true, locked: false, lineType: 'CONTINUOUS' },
+  ];
+  return { name: `${door.name} - khoét lỗ`, units: 'mm', layers, entities: ents, activeLayer: 'CUTOUT' };
 }
 
 /** Save text as a file in the browser. */

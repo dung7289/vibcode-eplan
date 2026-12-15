@@ -1,4 +1,4 @@
-import { mountOf } from './panelArrange';
+import { deviceMount, mountOf } from './panelArrange';
 import { v4 as uuid } from 'uuid';
 import type { DeviceDef, DeviceInstance, PanelSheet, Project, SchematicSheet, SymbolDef } from './types';
 import { defOf } from './data/symbolLibrary';
@@ -17,11 +17,11 @@ const PART: Record<string, [device: string, rank: number]> = {
   mcb_3p: ['mcb', 1],
   mcb_2p: ['mcb', 1],
   mcb_1p: ['mcb', 1],
-  fuse: ['mcb', 2],
-  surge_arrester_1p: ['mcb', 2],
-  surge_arrester_2p: ['mcb', 2],
-  surge_arrester_3p: ['mcb', 2],
-  surge_arrester_4p: ['mcb', 2],
+  fuse: ['fuse_holder', 2],
+  surge_arrester_1p: ['surge_arrester', 2],
+  surge_arrester_2p: ['surge_arrester', 2],
+  surge_arrester_3p: ['surge_arrester', 2],
+  surge_arrester_4p: ['surge_arrester', 2],
   contactor_3p: ['contactor_small', 1],
   // A coil without main contacts is an auxiliary relay.
   contactor_coil: ['relay', 2],
@@ -30,20 +30,20 @@ const PART: Record<string, [device: string, rank: number]> = {
   contactor_nc: ['relay', 6],
   thermal_relay: ['thermal_relay', 1],
   thermal_nc: ['thermal_relay', 6],
-  push_button_no: ['indicator_lamp', 3],
-  push_button_nc: ['indicator_lamp', 3],
-  emergency_stop: ['indicator_lamp', 3],
-  selector_switch: ['indicator_lamp', 3],
+  push_button_no: ['push_button', 3],
+  push_button_nc: ['push_button', 3],
+  emergency_stop: ['emergency_stop', 3],
+  selector_switch: ['selector_switch', 3],
   lamp: ['indicator_lamp', 3],
   lamp_rotating: ['indicator_lamp', 3],
   hour_meter: ['meter', 3],
   voltmeter: ['meter', 3],
   ammeter: ['meter', 3],
-  current_transformer: ['generic', 3],
+  current_transformer: ['current_transformer', 3],
   transformer: ['transformer', 1],
   power_supply: ['power_supply', 1],
   vfd: ['vfd', 1],
-  soft_starter: ['vfd', 1],
+  soft_starter: ['soft_starter', 1],
   black_box: ['generic', 1],
   black_box_free: ['generic', 1],
   plc_io: ['plc', 4],
@@ -242,56 +242,124 @@ export function syncLayout(project: Project, prev: Project | undefined, panelId:
   const missing = [...parts.values()].filter((p) => !have.has(p.tag) && !ignored.has(p.tag) && DEVICE_BY_TYPE[p.type]);
   if (missing.length) {
     changed = true;
-    // Plate parts wait beside the mounting plate; lamps, buttons and meters beside its door, if it has one.
+    // Plate parts wait beside the mounting plate; door parts (lamps, buttons, meters…) beside its door, made if needed.
     const active = panelSheets.find((p) => p.id === panelId) ?? panelSheets[0];
     const plate = (active.door ? panelSheets.find((p) => p.id === active.ofPanel) : active) ?? panelSheets.find((p) => !p.door) ?? active;
-    const door = panelSheets.find((p) => p.door && p.ofPanel === plate.id);
+    const toDoor = missing.filter((m) => mountOf(m.type) === 'door');
+    const toPlate = missing.filter((m) => mountOf(m.type) !== 'door');
+    let door = panelSheets.find((p) => p.door && p.ofPanel === plate.id);
+    if (!door && toDoor.length) {
+      door = newDoorOf(plate);
+      const at = panelSheets.indexOf(plate) + 1;
+      panelSheets = [...panelSheets.slice(0, at), door, ...panelSheets.slice(at)];
+    }
     const addedTo = new Map<string, DeviceInstance[]>();
     for (const [target, group] of [
-      [plate, missing.filter((m) => !door || mountOf(m.type) !== 'door')],
-      [door, door ? missing.filter((m) => mountOf(m.type) === 'door') : []],
+      [plate, toPlate],
+      [door, toDoor],
     ] as const) {
       if (!target || !group.length) continue;
-      const x0 = target.widthMm + STAGING_GAP;
-      // Boxes already taken in the staging area (labels under each part need ~35 mm).
-      const taken = target.devices
-        .filter((d) => DEVICE_BY_TYPE[d.type])
-        .map((d) => deviceBox(d, DEVICE_BY_TYPE[d.type]))
-        .filter((b) => b.x2 > target.widthMm);
-      const free = (x: number, y: number, w: number, h: number) =>
-        taken.every((b) => x + w + 25 <= b.x1 || b.x2 + 25 <= x || y + h + 45 <= b.y1 || b.y2 + 45 <= y);
-      const added: DeviceInstance[] = [];
-      for (const part of [...group].sort((a, b) => a.tag.localeCompare(b.tag, undefined, { numeric: true }))) {
-        const def = DEVICE_BY_TYPE[part.type];
-        const size = sizeOf.get(part.tag);
-        const w = size?.widthMm ?? def.widthMm;
-        const h = size?.heightMm ?? def.heightMm;
-        // First free spot, row by row, left to right.
-        let x = x0;
-        let y = 40;
-        search: for (y = 40; ; y += 10) {
-          for (x = x0; x + w <= x0 + Math.max(STAGING_WIDTH, w); x += 10) {
-            if (free(x, y, w, h)) break search;
-          }
-        }
-        taken.push({ x1: x, y1: y, x2: x + w, y2: y + h });
-        added.push({
+      const sorted = [...group].sort((a, b) => a.tag.localeCompare(b.tag, undefined, { numeric: true }));
+      const spots = stagingSpots(
+        target,
+        sorted.map((part) => {
+          const size = sizeOf.get(part.tag);
+          return { w: size?.widthMm ?? DEVICE_BY_TYPE[part.type].widthMm, h: size?.heightMm ?? DEVICE_BY_TYPE[part.type].heightMm };
+        }),
+      );
+      addedTo.set(
+        target.id,
+        sorted.map((part, i) => ({
           id: uuid(),
           type: part.type,
-          xMm: x,
-          yMm: y,
+          xMm: spots[i].x,
+          yMm: spots[i].y,
           rotation: 0,
           tag: part.tag,
           name: part.name,
           spec: part.spec,
           fromSchematic: true,
-          ...(part.part ? { part: part.part, widthMm: w, heightMm: h } : {}),
-        });
-      }
-      addedTo.set(target.id, added);
+          ...(part.part ? { part: part.part, widthMm: spots[i].w, heightMm: spots[i].h } : {}),
+        })),
+      );
     }
     panelSheets = panelSheets.map((p) => (addedTo.has(p.id) ? { ...p, devices: [...p.devices, ...addedTo.get(p.id)!] } : p));
   }
 
   return changed ? { ...project, panelSheets } : project;
+}
+
+/** A new door sheet for panel `plate`: same size, right after it. */
+export function newDoorOf(plate: PanelSheet): PanelSheet {
+  return { id: uuid(), name: `${plate.name} - Mặt cửa`, widthMm: plate.widthMm, heightMm: plate.heightMm, devices: [], door: true, ofPanel: plate.id };
+}
+
+/** Free spots in the staging area right of `target` for parts of these sizes, row by row, left to right. */
+export function stagingSpots(target: PanelSheet, sizes: { w: number; h: number }[]): { x: number; y: number; w: number; h: number }[] {
+  const x0 = target.widthMm + STAGING_GAP;
+  // Boxes already taken in the staging area (labels under each part need ~35 mm).
+  const taken = target.devices
+    .filter((d) => DEVICE_BY_TYPE[d.type])
+    .map((d) => deviceBox(d, DEVICE_BY_TYPE[d.type]))
+    .filter((b) => b.x2 > target.widthMm);
+  const free = (x: number, y: number, w: number, h: number) =>
+    taken.every((b) => x + w + 25 <= b.x1 || b.x2 + 25 <= x || y + h + 45 <= b.y1 || b.y2 + 45 <= y);
+  return sizes.map(({ w, h }) => {
+    let x = x0;
+    let y = 40;
+    search: for (y = 40; ; y += 10) {
+      for (x = x0; x + w <= x0 + Math.max(STAGING_WIDTH, w); x += 10) {
+        if (free(x, y, w, h)) break search;
+      }
+    }
+    taken.push({ x1: x, y1: y, x2: x + w, y2: y + h });
+    return { x, y, w, h };
+  });
+}
+
+/**
+ * Moves the devices `ids` that sit on the wrong sheet for their mounting (door part on the plate,
+ * plate part on the door) to the staging area of the right one, making the door if needed.
+ * Returns `sheets` itself when nothing moves.
+ */
+export function moveToMount(sheets: PanelSheet[], ids: Set<string>): PanelSheet[] {
+  let out = sheets;
+  for (const sheet of sheets) {
+    const wrong = sheet.devices.filter((d) => {
+      if (!ids.has(d.id) || !DEVICE_BY_TYPE[d.type]) return false;
+      const m = deviceMount(d);
+      return m !== 'none' && (m === 'door') !== !!sheet.door;
+    });
+    if (!wrong.length) continue;
+    const plate = sheet.door ? out.find((p) => p.id === sheet.ofPanel) : out.find((p) => p.id === sheet.id);
+    if (!plate) continue;
+    let target = sheet.door ? plate : out.find((p) => p.door && p.ofPanel === plate.id);
+    if (!target) {
+      target = newDoorOf(plate);
+      const at = out.indexOf(plate) + 1;
+      out = [...out.slice(0, at), target, ...out.slice(at)];
+    }
+    const current = out.find((p) => p.id === target!.id)!;
+    const spots = stagingSpots(
+      current,
+      wrong.map((d) => {
+        const b = deviceBox(d, DEVICE_BY_TYPE[d.type]);
+        return { w: b.x2 - b.x1, h: b.y2 - b.y1 };
+      }),
+    );
+    const moved = wrong.map((d, i) => {
+      // the box may be rotated: put its top-left corner on the spot
+      const b = deviceBox(d, DEVICE_BY_TYPE[d.type]);
+      return { ...d, xMm: d.xMm + spots[i].x - b.x1, yMm: d.yMm + spots[i].y - b.y1 };
+    });
+    const gone = new Set(wrong.map((d) => d.id));
+    out = out.map((p) =>
+      p.id === sheet.id
+        ? { ...p, devices: p.devices.filter((d) => !gone.has(d.id)) }
+        : p.id === current.id
+          ? { ...p, devices: [...p.devices, ...moved] }
+          : p,
+    );
+  }
+  return out;
 }

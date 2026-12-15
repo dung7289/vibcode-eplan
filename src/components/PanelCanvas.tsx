@@ -6,12 +6,16 @@ import { DEVICE_BY_TYPE, deviceBox } from '../data/deviceLibrary';
 import { DeviceNode } from './DeviceNode';
 import { boxHit, isTypingTarget, normRect, useCanvasPointer } from './useCanvasPointer';
 import { registerStage } from '../canvasRefs';
-import type { DeviceInstance, PanelSheet } from '../types';
+import type { DeviceInstance, PanelDim, PanelSheet, PartGraphic } from '../types';
+import { dimGeometry, dimText, placeDim, resolveDim, snapPoint, snapPoints, type Pt, type SnapPt } from '../panelDims';
 import { isStaged, schematicTags } from '../layoutSync';
-import { findPart } from '../partLibrary';
+import { doorCutoutToCadDocument, downloadText, exportCadDocumentToDxf, safeFileName } from '../utils/dxfEngine';
+import { findPart, useGlobalParts } from '../partLibrary';
 import { arrangeOnDin, arrangeOnDoor, layoutDimensions, restack, type StackMove } from '../panelArrange';
 
 const PX_PER_MM = 1;
+/** Bodies drawn by their own rule (stretched to any length, notes): never a part's drawing. */
+const NO_GRAPHIC = new Set(['duct', 'rail', 'line', 'text']);
 const GRID_MM = 50;
 
 /** Edges and centre of a box along one axis: [start, middle, end]. */
@@ -39,6 +43,15 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
   const removeDevices = useStore((s) => s.removeDevices);
   const updateDevice = useStore((s) => s.updateDevice);
   const schematicSheets = useStore((s) => s.project.schematicSheets);
+  const projectParts = useStore((s) => s.project.partLibrary);
+  const globalParts = useGlobalParts((s) => s.parts);
+  /** Part key → its real front view (the project's copy of the part first, else the shared library's). */
+  const graphics = useMemo(() => {
+    const m = new Map<string, PartGraphic>();
+    for (const p of globalParts) if (p.graphic) m.set(p.key, p.graphic);
+    for (const p of projectParts ?? []) if (p.graphic) m.set(p.key, p.graphic);
+    return m;
+  }, [projectParts, globalParts]);
   const tagsInSchematic = useMemo(() => schematicTags(schematicSheets), [schematicSheets]);
   const clipboard = useStore((s) => s.clipboard);
   const copySelection = useStore((s) => s.copySelection);
@@ -50,6 +63,14 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
   const [drag, setDrag] = useState<GroupDrag | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [showDims, setShowDims] = useState(false);
+  // measure tool: click point 1, point 2, then where the dimension line goes
+  const [measure, setMeasure] = useState(false);
+  const [mPts, setMPts] = useState<SnapPt[]>([]);
+  const [hover, setHover] = useState<(SnapPt & { snapped: boolean }) | null>(null);
+  const [aligned, setAligned] = useState(false);
+  const [selDim, setSelDim] = useState<string | null>(null);
+  const userDims = useMemo(() => panel.dims ?? [], [panel.dims]);
+  const dimSnaps = useMemo(() => (measure ? snapPoints(panel) : []), [measure, panel]);
   useEffect(() => {
     if (!note) return;
     const t = setTimeout(() => setNote(null), 6000);
@@ -60,6 +81,53 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
     useStore.setState((s) => ({
       project: { ...s.project, panelSheets: s.project.panelSheets.map((p) => (p.id === panel.id ? { ...p, devices } : p)) },
     }));
+  }
+
+  function setPanelDims(dims: PanelDim[]) {
+    useStore.setState((s) => ({
+      project: { ...s.project, panelSheets: s.project.panelSheets.map((p) => (p.id === panel.id ? { ...p, dims } : p)) },
+    }));
+  }
+
+  /** Pointer position for the measure tool: snapped, and square to the first point with Shift. */
+  function measurePoint(clientX: number, clientY: number, shift: boolean) {
+    const raw = pointer.toLocal(clientX, clientY);
+    const p = snapPoint({ x: raw.x / PX_PER_MM, y: raw.y / PX_PER_MM }, dimSnaps, 10 / view.scale / PX_PER_MM);
+    const a = mPts[0];
+    if (shift && a && mPts.length === 1) {
+      const sx = Math.abs(p.x - a.x) > Math.abs(p.y - a.y);
+      // squared off the snap point: no longer a point of that device
+      if (sx ? p.y !== a.y : p.x !== a.x) p.ref = undefined;
+      if (sx) p.y = a.y;
+      else p.x = a.x;
+    }
+    return p;
+  }
+
+  function measureClick(clientX: number, clientY: number, shift: boolean, ctrl: boolean) {
+    const p = measurePoint(clientX, clientY, shift);
+    if (mPts.length < 2) {
+      if (mPts.length === 1 && p.x === mPts[0].x && p.y === mPts[0].y) return;
+      setMPts([...mPts, p]);
+      return;
+    }
+    const [a, b] = mPts;
+    const placed = placeDim(a, b, p, ctrl);
+    const dim: PanelDim = { id: crypto.randomUUID(), ax: a.x, ay: a.y, bx: b.x, by: b.y, ...placed };
+    if (a.ref) dim.aRef = a.ref;
+    if (b.ref) dim.bRef = b.ref;
+    setPanelDims([...userDims, dim]);
+    setMPts([]);
+    const tied = a.ref || b.ref ? ' (bám theo thiết bị khi di chuyển / đổi cỡ)' : '';
+    setNote(`Đã ghi kích thước ${dimText(dimGeometry(dim).value)} mm${tied}. Bấm tiếp để đo, Esc để thoát.`);
+  }
+
+  function toggleMeasure(on: boolean) {
+    setMeasure(on);
+    setMPts([]);
+    setHover(null);
+    setSelDim(null);
+    if (on) select(null);
   }
 
   /** Puts the selected (or still waiting) DIN devices on the panel's DIN rails. */
@@ -73,9 +141,9 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
       if (res.placed) setDevices(res.devices);
       setNote(
         [
-          res.placed ? `Đã xếp ${res.placed} thiết bị lên mặt cửa.` : 'Không còn đèn, nút nhấn, đồng hồ nào chờ xếp lên cửa.',
+          res.placed ? `Đã xếp ${res.placed} thiết bị lên mặt cửa.` : 'Không còn thiết bị mặt tủ nào chờ xếp lên cửa.',
           res.notFit.length ? `Hết chỗ cho: ${res.notFit.join(', ')}.` : '',
-          res.other ? `${res.other} thiết bị không lắp trên cửa: chuyển chúng sang trang tủ.` : '',
+          res.other ? `${res.other} thiết bị không lắp trên cửa: chọn chúng rồi bấm "Đưa về tấm lắp".` : '',
         ]
           .filter(Boolean)
           .join(' '),
@@ -254,7 +322,17 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
       const ctrl = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (e.key === 'Escape') {
-        select(null);
+        if (measure && mPts.length) setMPts([]);
+        else if (measure) toggleMeasure(false);
+        else {
+          setSelDim(null);
+          select(null);
+        }
+      } else if (!ctrl && !e.altKey && key === 'm') {
+        toggleMeasure(!measure);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selDim) {
+        setPanelDims(userDims.filter((d) => d.id !== selDim));
+        setSelDim(null);
       } else if (ctrl && key === 'a') {
         e.preventDefault();
         selectMany(panel.devices.map((d) => d.id));
@@ -288,7 +366,8 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedIds, panel.id, panel.devices, select, selectMany, removeDevices, moveDevices, copySelection, paste, duplicateSelection, pointerRef]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedIds, panel.id, panel.devices, select, selectMany, removeDevices, moveDevices, copySelection, paste, duplicateSelection, pointerRef, measure, mPts, selDim, userDims]);
 
   function handleWheel(e: Konva.KonvaEventObject<WheelEvent>) {
     e.evt.preventDefault();
@@ -357,6 +436,84 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
     return out;
   }, [showDims, panel, view.scale]);
 
+  /** The placed dimensions (and the one being placed), drawn in blue; not printed: the PDF draws its own. */
+  const fsDim = Math.max(6, 12 / view.scale);
+  const swDim = 1 / view.scale;
+  function drawDim(d: Omit<PanelDim, 'id'> & { id: string }, color: string, onPick?: () => void) {
+    const g = dimGeometry(d);
+    const ang = (Math.atan2(g.p2.y - g.p1.y, g.p2.x - g.p1.x) * 180) / Math.PI;
+    // keep the text readable: never upside down
+    const rot = ang > 90 ? ang - 180 : ang <= -90 ? ang + 180 : ang;
+    const mid = { x: (g.p1.x + g.p2.x) / 2, y: (g.p1.y + g.p2.y) / 2 };
+    const ah = 6 / view.scale;
+    const len = Math.hypot(g.p2.x - g.p1.x, g.p2.y - g.p1.y) || 1;
+    const u = { x: (g.p2.x - g.p1.x) / len, y: (g.p2.y - g.p1.y) / len };
+    const head = (p: Pt, s: number) => [
+      p.x + s * u.x * ah - u.y * ah * 0.35,
+      p.y + s * u.y * ah + u.x * ah * 0.35,
+      p.x,
+      p.y,
+      p.x + s * u.x * ah + u.y * ah * 0.35,
+      p.y + s * u.y * ah - u.x * ah * 0.35,
+    ];
+    return (
+      <Group
+        key={d.id}
+        onMouseDown={(e) => {
+          if (!onPick || e.evt.button !== 0) return;
+          e.cancelBubble = true;
+          onPick();
+        }}
+      >
+        {g.ext.map(([p, q], i) => (
+          <Line key={i} points={[p.x, p.y, q.x, q.y]} stroke={color} strokeWidth={swDim} dash={[4 / view.scale, 3 / view.scale]} hitStrokeWidth={0} />
+        ))}
+        <Line points={[g.p1.x, g.p1.y, g.p2.x, g.p2.y]} stroke={color} strokeWidth={swDim * 1.3} hitStrokeWidth={10 / view.scale} />
+        <Line points={head(g.p1, 1)} stroke={color} strokeWidth={swDim * 1.3} hitStrokeWidth={0} />
+        <Line points={head(g.p2, -1)} stroke={color} strokeWidth={swDim * 1.3} hitStrokeWidth={0} />
+        <Text
+          x={mid.x}
+          y={mid.y}
+          rotation={rot}
+          offsetX={60}
+          offsetY={fsDim + 2 / view.scale}
+          width={120}
+          align="center"
+          wrap="none"
+          text={dimText(g.value)}
+          fontSize={fsDim}
+          fontStyle="bold"
+          fill={color}
+        />
+      </Group>
+    );
+  }
+
+  const preview = (() => {
+    if (!measure || !hover) return null;
+    if (mPts.length === 1) {
+      const a = mPts[0];
+      return { kind: 'a' as const, ax: a.x, ay: a.y, bx: hover.x, by: hover.y, pos: 0, id: 'preview' };
+    }
+    if (mPts.length === 2) {
+      const [a, b] = mPts;
+      return { id: 'preview', ax: a.x, ay: a.y, bx: b.x, by: b.y, ...placeDim(a, b, hover, aligned) };
+    }
+    return null;
+  })();
+
+  const measureHint = (() => {
+    if (!measure) return null;
+    const base = 'ĐO KÍCH THƯỚC · tự bắt góc, cạnh, tâm thiết bị · Shift: thẳng ngang/đứng · Ctrl: đo theo đường chéo · Esc: thoát';
+    if (mPts.length === 0) return `Bấm điểm thứ nhất. ${base}`;
+    if (mPts.length === 1 && hover) {
+      const dx = Math.abs(hover.x - mPts[0].x);
+      const dy = Math.abs(hover.y - mPts[0].y);
+      return `ΔX = ${dimText(dx)} · ΔY = ${dimText(dy)} · Dài = ${dimText(Math.hypot(dx, dy))} mm — bấm điểm thứ hai. ${base}`;
+    }
+    return `Đưa chuột tới chỗ đặt đường kích thước rồi bấm. ${base}`;
+  })();
+
   const marquee = pointer.marquee;
   const marqueeBox = marquee ? normRect(marquee) : null;
   const crossing = marquee ? marquee.x2 < marquee.x1 : false;
@@ -365,7 +522,7 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
     <div
       ref={containerRef}
       className="canvas-host"
-      style={{ cursor: pointer.cursor }}
+      style={{ cursor: pointer.cursor ?? (measure ? 'crosshair' : undefined) }}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -416,11 +573,40 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
         </button>
         <button
           className={showDims ? 'active' : ''}
-          title={panel.door ? 'Hiện kích thước tâm lỗ khoét các thiết bị trên cửa' : 'Hiện kích thước tâm các thanh DIN và máng điện'}
+          title={panel.door ? 'Hiện kích thước lỗ khoét trên cửa: lỗ tròn ghi tâm, lỗ vuông ghi mép' : 'Hiện kích thước máng điện (mép tới mép) và tâm thanh DIN'}
           onClick={() => setShowDims(!showDims)}
         >
           📏 Kích thước
         </button>
+        {panel.door && (
+          <button
+            title="Xuất bản vẽ khoét lỗ cửa thành file DXF cho máy CNC / laser: lớp CUTOUT chỉ có các lỗ (tròn, chữ nhật), gốc ở góc dưới-trái cửa. Trang khoét lỗ (có bảng lỗ) cũng có trong Xuất PDF."
+            onClick={() => {
+              const name = useStore.getState().project.name;
+              downloadText(exportCadDocumentToDxf(doorCutoutToCadDocument(panel)), `${safeFileName(`${name}-${panel.name}-khoet-lo`)}.dxf`);
+            }}
+          >
+            ✂ DXF khoét lỗ
+          </button>
+        )}
+        <button
+          className={measure ? 'active' : ''}
+          title="Đo và ghi kích thước (phím M): bấm điểm 1, điểm 2, rồi bấm chỗ đặt đường kích thước. Tự bắt góc/cạnh/tâm thiết bị. Kích thước được lưu và in ra PDF. Bấm vào một kích thước rồi Delete để xoá."
+          onClick={() => toggleMeasure(!measure)}
+        >
+          📐 Đo
+        </button>
+        {userDims.length > 0 && (
+          <button
+            title="Xoá mọi kích thước đã ghi trên tủ này"
+            onClick={() => {
+              setPanelDims([]);
+              setSelDim(null);
+            }}
+          >
+            Xoá đo ({userDims.length})
+          </button>
+        )}
         <span className="canvas-tools-sep" />
         <button title="Đưa lên trên cùng (Ctrl+Shift+])" disabled={!selectedIds.length} onClick={() => stack('top')}>
           ⤒
@@ -436,8 +622,12 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
         </button>
       </div>
       <div className="canvas-hint">
-        {note
+        {measureHint && !note
+          ? measureHint
+          : note
           ? note
+          : selDim
+          ? 'Đã chọn một kích thước · Delete: xoá · Esc: bỏ chọn'
           : selectedIds.length > 1
           ? `Đã chọn ${selectedIds.length} thiết bị · kéo để di chuyển cả nhóm · phím mũi tên (Shift: 10 mm) · Ctrl+C / Ctrl+V / Ctrl+D · Delete`
           : 'Kéo vùng trống: quét chọn · Chuột giữa hoặc Space+kéo: di chuyển màn hình'}
@@ -451,11 +641,35 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
         x={view.x}
         y={view.y}
         onWheel={handleWheel}
-        onMouseDown={pointer.onMouseDown}
-        onMouseMove={pointer.onMouseMove}
-        onMouseLeave={pointer.onMouseLeave}
+        onMouseDown={(e) => {
+          // measuring: left clicks place points, only panning (middle button / Space) goes through
+          if (measure && e.evt.button === 0 && !pointer.cursor) return;
+          pointer.onMouseDown(e);
+        }}
+        onMouseMove={(e) => {
+          pointer.onMouseMove(e);
+          if (measure) {
+            setHover(measurePoint(e.evt.clientX, e.evt.clientY, e.evt.shiftKey));
+            setAligned(e.evt.ctrlKey || e.evt.metaKey);
+          }
+        }}
+        onMouseLeave={() => {
+          pointer.onMouseLeave();
+          setHover(null);
+        }}
+        onContextMenu={(e) => {
+          if (!measure) return;
+          e.evt.preventDefault();
+          setMPts([]);
+        }}
         onClick={(e) => {
           if (pointer.consumeClick() || e.evt.button !== 0) return;
+          if (measure) {
+            setNote(null);
+            measureClick(e.evt.clientX, e.evt.clientY, e.evt.shiftKey, e.evt.ctrlKey || e.evt.metaKey);
+            return;
+          }
+          if (e.target === e.target.getStage()) setSelDim(null);
           if (e.target === e.target.getStage() && !(e.evt.ctrlKey || e.evt.shiftKey)) select(null);
         }}
       >
@@ -486,7 +700,7 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
             />
           </Layer>
         )}
-        <Layer>
+        <Layer listening={!measure}>
           {liveDevices.map((device) => {
             const def = DEVICE_BY_TYPE[device.type];
             if (!def) return null;
@@ -497,6 +711,7 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
                 device={device}
                 def={def}
                 pxPerMm={PX_PER_MM}
+                graphic={device.part && !NO_GRAPHIC.has(def.body ?? '') ? graphics.get(device.part) : undefined}
                 selected={selectedSet.has(device.id)}
                 single={selectedIds.length === 1 && selectedIds[0] === device.id}
                 staged={stagedIds.has(device.id)}
@@ -534,6 +749,30 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
         {showDims && dims && (
           <Layer listening={false} name="edit-aid">
             {dims}
+          </Layer>
+        )}
+        {(userDims.length > 0 || measure) && (
+          <Layer name="edit-aid" listening={!measure}>
+            {userDims.map((d) =>
+              // tied points follow their devices, also while they are being dragged
+              drawDim(resolveDim(d, { widthMm: panel.widthMm, heightMm: panel.heightMm, devices: liveDevices }), d.id === selDim ? '#ea580c' : '#1d4ed8', () => {
+                select(null);
+                setSelDim(d.id);
+              }),
+            )}
+            {preview && drawDim(preview, '#7c3aed')}
+            {measure &&
+              mPts.map((p, i) => <Rect key={i} x={p.x - 3 / view.scale} y={p.y - 3 / view.scale} width={6 / view.scale} height={6 / view.scale} fill="#7c3aed" />)}
+            {measure && hover && (
+              <Rect
+                x={hover.x - 5 / view.scale}
+                y={hover.y - 5 / view.scale}
+                width={10 / view.scale}
+                height={10 / view.scale}
+                stroke={hover.snapped ? '#16a34a' : '#7c3aed'}
+                strokeWidth={1.5 / view.scale}
+              />
+            )}
           </Layer>
         )}
         {guides.length > 0 && (

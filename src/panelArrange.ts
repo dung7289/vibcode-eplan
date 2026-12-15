@@ -17,15 +17,37 @@ const DIN_ORDER: Record<string, number> = {
   plc: 6,
   power_supply: 7,
   terminal_block: 8,
+  fuse_holder: 1,
+  surge_arrester: 1,
 };
 
+/** Door parts by kind, in the order the door rows are laid out (top first). */
+const DOOR_ORDER: Record<string, number> = {
+  hmi: 0,
+  meter: 1,
+  indicator_lamp: 2,
+  push_button: 3,
+  selector_switch: 4,
+  emergency_stop: 5,
+};
+
+export type Mount = 'din' | 'plate' | 'door' | 'none';
+
 /** Where a device type is mounted: on a DIN rail, straight on the plate, on the door, or not a device. */
-export function mountOf(type: string): 'din' | 'plate' | 'door' | 'none' {
+export function mountOf(type: string): Mount {
   if (type in DIN_ORDER) return 'din';
-  if (type === 'indicator_lamp' || type === 'meter') return 'door';
+  if (type in DOOR_ORDER) return 'door';
   const body = DEVICE_BY_TYPE[type]?.body;
   if (body || !DEVICE_BY_TYPE[type]) return 'none';
   return 'plate';
+}
+
+/** Mounting of one device: its kind's, unless the user ticked / unticked "on the door". */
+export function deviceMount(d: Pick<DeviceInstance, 'type' | 'onDoor'>): Mount {
+  const m = mountOf(d.type);
+  if (m === 'none' || d.onDoor === undefined) return m;
+  if (d.onDoor) return 'door';
+  return m === 'door' ? 'plate' : m;
 }
 
 const tagCompare = (a: string, b: string) => a.localeCompare(b, 'vi', { numeric: true });
@@ -55,9 +77,9 @@ export function arrangeOnDin(panel: PanelSheet, ids: string[], isWaiting: (d: De
   const pick = new Set(ids);
   const chosen = panel.devices.filter((d) => (pick.size ? pick.has(d.id) : isWaiting(d)));
   const todo = chosen
-    .filter((d) => mountOf(d.type) === 'din')
+    .filter((d) => deviceMount(d) === 'din')
     .sort((a, b) => DIN_ORDER[a.type] - DIN_ORDER[b.type] || tagCompare(a.tag, b.tag));
-  const other = chosen.filter((d) => mountOf(d.type) !== 'din' && mountOf(d.type) !== 'none').length;
+  const other = chosen.filter((d) => deviceMount(d) !== 'din' && deviceMount(d) !== 'none').length;
   const moving = new Set(todo.map((d) => d.id));
 
   // Space already taken on each rail by devices that stay.
@@ -137,7 +159,7 @@ export function restack(devices: DeviceInstance[], ids: string[], move: StackMov
 }
 
 /**
- * Door layout: lamps, buttons and meters in rows across the door, from the top,
+ * Door layout: door parts (HMI, meters, lamps, buttons, switches, parts ticked "on the door") in rows across the door, from the top,
  * `pitch` apart (cut-out centres), the same type kept together.
  * `ids`: devices to arrange; empty = door devices still waiting outside the door.
  */
@@ -145,8 +167,8 @@ export function arrangeOnDoor(panel: PanelSheet, ids: string[], isWaiting: (d: D
   const pick = new Set(ids);
   const chosen = panel.devices.filter((d) => (pick.size ? pick.has(d.id) : isWaiting(d)));
   const todo = chosen
-    .filter((d) => mountOf(d.type) === 'door')
-    .sort((a, b) => (a.type === b.type ? 0 : a.type === 'meter' ? -1 : b.type === 'meter' ? 1 : 0) || tagCompare(a.tag, b.tag));
+    .filter((d) => deviceMount(d) === 'door')
+    .sort((a, b) => (DOOR_ORDER[a.type] ?? -1) - (DOOR_ORDER[b.type] ?? -1) || a.type.localeCompare(b.type) || tagCompare(a.tag, b.tag));
   const other = chosen.length - todo.length;
   const moving = new Set(todo.map((d) => d.id));
   const stay = panel.devices
@@ -204,9 +226,13 @@ export function arrangeOnDoor(panel: PanelSheet, ids: string[], isWaiting: (d: D
   };
 }
 
+/** Door parts with a round hole (drilled at its centre). */
+const ROUND_CUTOUT = new Set(['indicator_lamp', 'push_button', 'selector_switch', 'emergency_stop']);
+
 /**
  * Chain dimensions of a layout, mm from the panel's top-left corner, both ends included:
- * centre lines of DIN rails and ducts (mounting plate), or of the cut-outs (door).
+ * DIN rails at their centre line and ducts at both edges (mounting plate),
+ * or the door cut-outs: round holes (lamps, buttons, switches) at their centre, square ones at both edges.
  */
 export function layoutDimensions(panel: PanelSheet, isWaiting: (d: DeviceInstance) => boolean): { xs: number[]; ys: number[] } {
   const xs: number[] = [];
@@ -215,15 +241,24 @@ export function layoutDimensions(panel: PanelSheet, isWaiting: (d: DeviceInstanc
     const def = DEVICE_BY_TYPE[d.type];
     if (!def || def.noBom || isWaiting(d)) continue;
     const b = deviceBox(d, def);
-    const cx = (b.x1 + b.x2) / 2;
-    const cy = (b.y1 + b.y2) / 2;
+    const across = b.x2 - b.x1 >= b.y2 - b.y1;
     if (panel.door) {
       if (mountOf(d.type) === 'none') continue;
-      xs.push(cx);
-      ys.push(cy);
-    } else if (def.body === 'rail' || def.body === 'duct') {
-      if (b.x2 - b.x1 >= b.y2 - b.y1) ys.push(cy);
-      else xs.push(cx);
+      if (ROUND_CUTOUT.has(d.type)) {
+        // round hole: drilled at its centre
+        xs.push((b.x1 + b.x2) / 2);
+        ys.push((b.y1 + b.y2) / 2);
+      } else {
+        // square cut-out (meter, HMI, other parts): its edges
+        xs.push(b.x1, b.x2);
+        ys.push(b.y1, b.y2);
+      }
+    } else if (def.body === 'duct') {
+      if (across) ys.push(b.y1, b.y2);
+      else xs.push(b.x1, b.x2);
+    } else if (def.body === 'rail') {
+      if (across) ys.push((b.y1 + b.y2) / 2);
+      else xs.push((b.x1 + b.x2) / 2);
     }
   }
   const chain = (v: number[], end: number) => {

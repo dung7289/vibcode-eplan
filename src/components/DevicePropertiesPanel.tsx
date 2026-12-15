@@ -2,6 +2,13 @@ import { useState } from 'react';
 import { useStore } from '../store';
 import { DEVICE_BY_TYPE, deviceSize } from '../data/deviceLibrary';
 import { PartPicker } from './PartPicker';
+import { deviceMount } from '../panelArrange';
+import { cutoutText, defaultCutout, parseCutout } from '../cutout';
+import { useGlobalParts } from '../partLibrary';
+import { PartDxfDialog, graphicLabel } from './PartDxfDialog';
+
+/** Bodies drawn as they are (no maker's drawing): ducts, rails, lines, texts. */
+const NO_GRAPHIC = new Set(['duct', 'rail', 'line', 'text']);
 
 /** Number input that applies its value on Enter or when it loses focus (not on every keystroke). */
 function MmField({ label, value, onCommit }: { label: string; value: number; onCommit: (v: string) => void }) {
@@ -35,6 +42,10 @@ export function DevicePropertiesPanel({ panelId }: { panelId: string }) {
   const resizePanel = useStore((s) => s.resizePanel);
   const copySelection = useStore((s) => s.copySelection);
   const duplicateSelection = useStore((s) => s.duplicateSelection);
+  const setOnDoor = useStore((s) => s.setOnDoor);
+  const projectParts = useStore((s) => s.project.partLibrary);
+  const globalParts = useGlobalParts((s) => s.parts);
+  const [dxfFor, setDxfFor] = useState<string | null>(null);
 
   if (!panel) return null;
 
@@ -49,6 +60,17 @@ export function DevicePropertiesPanel({ panelId }: { panelId: string }) {
           <button className="danger" onClick={() => removeDevices(panelId, selectedIds)}>
             Xóa
           </button>
+        </div>
+        <div className="field-row">
+          {panel.door ? (
+            <button title="Bỏ tích 'Lắp trên mặt tủ': chuyển về khu chờ của tấm lắp" onClick={() => setOnDoor(selectedIds, false)}>
+              Đưa về tấm lắp
+            </button>
+          ) : (
+            <button title="Tích 'Lắp trên mặt tủ': chuyển sang khu chờ của mặt cửa" onClick={() => setOnDoor(selectedIds, true)}>
+              Đưa lên mặt tủ
+            </button>
+          )}
         </div>
       </div>
     );
@@ -88,6 +110,9 @@ export function DevicePropertiesPanel({ panelId }: { panelId: string }) {
   const custom = device.widthMm !== undefined || device.heightMm !== undefined;
   const shape = !!def.noBom;
   const rack = def.body === 'duct' || def.body === 'rail';
+  const graphic = device.part
+    ? (projectParts?.find((p) => p.key === device.part)?.graphic ?? globalParts.find((p) => p.key === device.part)?.graphic)
+    : undefined;
 
   /** Size in mm to store: undefined = library footprint (also for empty/invalid input). */
   const sizeValue = (value: string, libraryValue: number) => {
@@ -131,6 +156,21 @@ export function DevicePropertiesPanel({ panelId }: { panelId: string }) {
             </div>
           )}
           <PartPicker value={device.part} onChange={(key) => assignPart({ kind: 'device', panelId, id: device.id }, key)} />
+          {device.part && !NO_GRAPHIC.has(def.body ?? '') && (
+            <div className="field">
+              <label>Hình trên layout</label>
+              <div className="part-graphic-row">
+                <span className={`graphic-badge ${graphic?.src ?? ''}`}>{graphic ? graphic.src.toUpperCase() : 'Khối'}</span>
+                <span className="part-dim" title={graphicLabel(graphic)}>
+                  {graphicLabel(graphic)}
+                </span>
+                <button className="small" onClick={() => setDxfFor(device.part!)} title="Lấy hình mặt trước từ bản vẽ DXF của hãng">
+                  Gán file DXF…
+                </button>
+              </div>
+            </div>
+          )}
+          {dxfFor && <PartDxfDialog partKey={dxfFor} onClose={() => setDxfFor(null)} />}
           <div className="field">
             <label>Loại / mã thiết bị (BOM)</label>
             <input
@@ -148,6 +188,28 @@ export function DevicePropertiesPanel({ panelId }: { panelId: string }) {
             />
           </div>
         </>
+      )}
+      {!shape && !rack && (
+        <label className="check-row" title="Thiết bị lắp trên cánh cửa tủ: tự sinh trên trang Mặt cửa (khoét lỗ)">
+          <input
+            type="checkbox"
+            checked={deviceMount(device) === 'door'}
+            onChange={(e) => setOnDoor([device.id], e.target.checked, true)}
+          />{' '}
+          Lắp trên mặt tủ (cửa)
+        </label>
+      )}
+      {!shape && !rack && deviceMount(device) === 'door' && (
+        <div className="field">
+          <label>Lỗ khoét trên cửa</label>
+          <input
+            value={device.cutout ?? ''}
+            placeholder={`${cutoutText(defaultCutout(device))} (mặc định)`}
+            title="Ø22,5 = lỗ tròn; 68x68 = lỗ chữ nhật. Để trống = theo loại thiết bị."
+            style={device.cutout && !parseCutout(device.cutout) ? { borderColor: '#dc2626' } : undefined}
+            onChange={(e) => updateDevice(panelId, device.id, { cutout: e.target.value || undefined })}
+          />
+        </div>
       )}
       <div className="size-row">
         <MmField

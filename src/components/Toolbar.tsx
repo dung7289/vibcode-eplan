@@ -2,14 +2,16 @@ import { useEffect, useState } from 'react';
 import { onUndoKey, redo, undo, useHistory } from '../history';
 import { useStore } from '../store';
 import { saveProjectToFile } from '../persistence/projectFile';
-import { newProject, saveNow, useSaveStatus } from '../persistence/projectSync';
+import { saveNow, useSaveStatus } from '../persistence/projectSync';
 import { exportProjectToPdf } from '../export/pdfExport';
 import { exportProjectToExcel } from '../export/excelExport';
 import { NumberingDialog } from './NumberingDialog';
 import { ProjectManager } from './ProjectManager';
 import { PowerCableDialog } from './PowerCableDialog';
 import { TitleBlockDialog } from './TitleBlockDialog';
+import { NewProjectDialog } from './NewProjectDialog';
 import { PartLibraryDialog } from './PartLibraryDialog';
+import { findPart } from '../partLibrary';
 import { useCadUi } from '../cadUi';
 import { downloadText, exportCadDocumentToDxf, exportSchematicPageToDxf, panelSheetToCadDocument, safeFileName } from '../utils/dxfEngine';
 
@@ -22,7 +24,11 @@ function exportCurrentDxf() {
     if (sheet) downloadText(exportSchematicPageToDxf(sheet), `${safeFileName(`${p.name}-${sheet.name}`)}.dxf`);
   } else {
     const panel = p.panelSheets.find((x) => x.id === s.activePanelId) ?? p.panelSheets[0];
-    if (panel) downloadText(exportCadDocumentToDxf(panelSheetToCadDocument(panel)), `${safeFileName(`${p.name}-${panel.name}`)}.dxf`);
+    if (panel) {
+      // Devices with a manufacturer part: its real front (maker's DXF or EPLAN macro).
+      const doc = panelSheetToCadDocument(panel, (d) => findPart(p, d.part)?.graphic);
+      downloadText(exportCadDocumentToDxf(doc), `${safeFileName(`${p.name}-${panel.name}`)}.dxf`);
+    }
   }
 }
 
@@ -48,6 +54,7 @@ export function Toolbar() {
   const [showProjects, setShowProjects] = useState(false);
   const [showCable, setShowCable] = useState(false);
   const [showTitle, setShowTitle] = useState(false);
+  const [showNew, setShowNew] = useState(false);
   const [showParts, setShowParts] = useState(false);
 
   // Ctrl+S: save now (to the browser and the project folder).
@@ -95,7 +102,7 @@ export function Toolbar() {
       <button title="Làm lại (Ctrl+Y hoặc Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}>
         ↷ Làm lại
       </button>
-      <button title="Dự án hiện tại đã được tự lưu; tạo dự án trống mới" onClick={() => void newProject()}>
+      <button title="Dự án hiện tại đã được tự lưu; tạo dự án trống mới" onClick={() => setShowNew(true)}>
         Mới
       </button>
       <button title="Lưu ngay (Ctrl+S)" onClick={() => void saveNow(true)}>
@@ -119,6 +126,7 @@ export function Toolbar() {
         Khung tên
       </button>
       {showTitle && <TitleBlockDialog onClose={() => setShowTitle(false)} />}
+      {showNew && <NewProjectDialog onClose={() => setShowNew(false)} />}
       <button title="Thư viện linh kiện hãng: nhập file EPLAN .edz / .xml (Siemens, Schneider…), lưu theo dự án hoặc dùng chung" onClick={() => setShowParts(true)}>
         Thư viện hãng
       </button>

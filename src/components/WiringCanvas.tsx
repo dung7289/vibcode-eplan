@@ -12,7 +12,7 @@ import { SymbolNode } from './SymbolNode';
 import { WirePreview } from './WirePreview';
 import { SheetFrame } from './SheetFrame';
 import { DEFAULT_PAPER, PAPER_SIZES, frameGeom, type FrameGeom } from '../paper';
-import { sheetTemplate } from '../titleBlock';
+import { pageValues, sheetTemplate } from '../titleBlock';
 import { boxHit, isTypingTarget, normRect, useCanvasPointer } from './useCanvasPointer';
 import { registerStage } from '../canvasRefs';
 import { importEma } from '../import/emaImport';
@@ -244,17 +244,7 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
     () => sheetTemplate({ titleBlocks, titleBlockId }, sheet),
     [titleBlocks, titleBlockId, sheet],
   );
-  const titleValuesOfSheet = useMemo(() => {
-    const info = titleInfo ?? {};
-    return {
-      ...info,
-      PROJECT: projectName,
-      SHEET: sheet.name,
-      PAGE: String(sheetIndex + 1),
-      PAGES: String(sheetCount),
-      DATE: info.DATE?.trim() ? info.DATE : today,
-    };
-  }, [titleInfo, projectName, sheet.name, sheetIndex, sheetCount, today]);
+  const titleValuesOfSheet = useMemo(() => pageValues(titleInfo, projectName, sheet.name, sheetIndex, sheetCount, today), [titleInfo, projectName, sheet.name, sheetIndex, sheetCount, today]);
 
   /** While dragging with autoconnect on: the auto wires the drop would produce. */
   const dragAutoPairs = useMemo(() => {

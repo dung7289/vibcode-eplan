@@ -299,9 +299,14 @@ export async function openProject(entry: ProjectEntry): Promise<void> {
   if (!hadId) await saveNow(false);
 }
 
-export async function newProject(): Promise<void> {
+/** Start an empty project; `init`: name and title block information chosen in "Dự án mới". */
+export async function newProject(init?: Partial<Pick<Project, 'name' | 'titleInfo' | 'titleBlockId' | 'titleBlocks'>>): Promise<void> {
   await flush();
   useStore.getState().resetProject();
+  if (init) {
+    const clean = Object.fromEntries(Object.entries(init).filter(([, v]) => v !== undefined));
+    useStore.setState((s) => ({ project: { ...s.project, ...clean } }));
+  }
   status({ fileName: null });
   await saveNow(false);
 }

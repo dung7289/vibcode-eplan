@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
 import { Ellipse, Group, Line, Rect, Text } from 'react-konva';
 import type Konva from 'konva';
-import type { DeviceDef, DeviceInstance } from '../types';
+import type { DeviceDef, DeviceInstance, PartGraphic } from '../types';
 import { deviceSize, plcModuleLabel } from '../data/deviceLibrary';
 import { DeviceShapeRenderer, softColor } from './DeviceShapeRenderer';
+import { PartGraphicShape } from './PartGraphicShape';
 
 interface Props {
   device: DeviceInstance;
@@ -25,12 +26,14 @@ interface Props {
   onDragEnd: (xMm: number, yMm: number) => void;
   /** New size in mm from the resize handle. */
   onResize?: (widthMm: number, heightMm: number) => void;
+  /** Real front of the device's manufacturer part (its DXF or EPLAN macro), drawn instead of the box. */
+  graphic?: PartGraphic;
 }
 
 const OUTLINE = '#1f2430';
 
 export function DeviceNode(props: Props) {
-  const { device, def, pxPerMm, selected, single, staged, orphan, snap, onSelect, onDragStart, onDragMove, onDragEnd, onResize } = props;
+  const { device, def, pxPerMm, selected, single, staged, orphan, snap, onSelect, onDragStart, onDragMove, onDragEnd, onResize, graphic } = props;
   const groupRef = useRef<Konva.Group>(null);
   const [liveSize, setLiveSize] = useState<{ w: number; h: number } | null>(null);
   const size = deviceSize(device, def);
@@ -82,7 +85,15 @@ export function DeviceNode(props: Props) {
         onDragEnd(p.x, p.y);
       }}
     >
-      <Body def={def} device={device} w={w} h={h} pxPerMm={pxPerMm} stroke={stroke} selected={selected} />
+      {graphic ? (
+        <>
+          {/* White under the drawing: the device hides the rail and the plate behind it. */}
+          <Rect width={w} height={h} fill="#ffffff" stroke={selected ? '#2563eb' : undefined} strokeWidth={2} />
+          <PartGraphicShape graphic={graphic} w={w} h={h} />
+        </>
+      ) : (
+        <Body def={def} device={device} w={w} h={h} pxPerMm={pxPerMm} stroke={stroke} selected={selected} />
+      )}
       {hasTag && device.tag && (
         <Text text={device.tag} x={-w} y={h + 3} width={w * 3} align="center" fontSize={labelFontSize} fontStyle="bold" fill={tagColor} />
       )}

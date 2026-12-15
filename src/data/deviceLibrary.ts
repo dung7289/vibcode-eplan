@@ -112,6 +112,40 @@ const TRANSFORMER_SHAPES: DeviceShape[] = [
   { kind: 'rect', xPct: 70, yPct: 25, wPct: 15, hPct: 50, fill: '#c27c3a' },
 ];
 
+const PUSH_BUTTON_SHAPES: DeviceShape[] = [
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 46, fill: '#2b2b2b' },
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 30 },
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 20, fill: 'rgba(255,255,255,0.35)' },
+];
+
+const SELECTOR_SHAPES: DeviceShape[] = [
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 46, fill: '#2b2b2b' },
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 32 },
+  { kind: 'rect', xPct: 44, yPct: 20, wPct: 12, hPct: 60, fill: '#1f1f1f', radiusPct: 30 },
+];
+
+const ESTOP_SHAPES: DeviceShape[] = [
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 48, fill: '#facc15' },
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 34, fill: '#dc2626' },
+];
+
+const HMI_SHAPES: DeviceShape[] = [
+  { kind: 'rect', xPct: 8, yPct: 10, wPct: 84, hPct: 72, fill: '#1e3a5f' },
+  { kind: 'rect', xPct: 12, yPct: 15, wPct: 76, hPct: 62, fill: '#93c5fd' },
+  { kind: 'circle', xPct: 50, yPct: 90, rPct: 3, fill: '#333' },
+];
+
+const CT_SHAPES: DeviceShape[] = [
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 44, fill: 'rgba(0,0,0,0.25)' },
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 22, fill: '#f4f4f4' },
+];
+
+const FUSE_SHAPES: DeviceShape[] = [
+  ...terminalRow(5, 1),
+  { kind: 'rect', xPct: 25, yPct: 25, wPct: 50, hPct: 50, fill: 'rgba(0,0,0,0.2)', radiusPct: 10 },
+  ...terminalRow(88, 1),
+];
+
 const INDICATOR_LAMP_SHAPES: DeviceShape[] = [
   { kind: 'circle', xPct: 50, yPct: 50, rPct: 46, fill: '#2b2b2b' },
   { kind: 'circle', xPct: 50, yPct: 50, rPct: 34 },
@@ -130,8 +164,16 @@ export const DEVICE_LIBRARY: DeviceDef[] = [
 
   { type: 'power_supply', label: 'Bộ nguồn 24VDC', category: 'Nguồn', tagPrefix: 'V', widthMm: 100, heightMm: 90, color: '#a05fb0', draw: POWER_SUPPLY_SHAPES },
   { type: 'vfd', label: 'Biến tần (VFD)', category: 'Nguồn', tagPrefix: 'U', widthMm: 120, heightMm: 180, color: '#b05f8e', draw: VFD_SHAPES },
-  { type: 'indicator_lamp', label: 'Đèn báo / nút nhấn', category: 'Mặt tủ', tagPrefix: 'H', widthMm: 22, heightMm: 22, color: '#d1455b', draw: INDICATOR_LAMP_SHAPES },
+  { type: 'indicator_lamp', label: 'Đèn báo', category: 'Mặt tủ', tagPrefix: 'H', widthMm: 22, heightMm: 22, color: '#d1455b', draw: INDICATOR_LAMP_SHAPES },
   { type: 'meter', label: 'Đồng hồ đo (V, A, giờ)', category: 'Mặt tủ', tagPrefix: 'P', widthMm: 72, heightMm: 72, color: '#e5e7eb', draw: METER_SHAPES },
+  { type: 'push_button', label: 'Nút nhấn', category: 'Mặt tủ', tagPrefix: 'S', widthMm: 22, heightMm: 22, color: '#16a34a', draw: PUSH_BUTTON_SHAPES },
+  { type: 'selector_switch', label: 'Công tắc xoay', category: 'Mặt tủ', tagPrefix: 'S', widthMm: 22, heightMm: 22, color: '#9ca3af', draw: SELECTOR_SHAPES },
+  { type: 'emergency_stop', label: 'Nút dừng khẩn', category: 'Mặt tủ', tagPrefix: 'S', widthMm: 40, heightMm: 40, color: '#facc15', draw: ESTOP_SHAPES },
+  { type: 'hmi', label: 'Màn hình HMI', category: 'Mặt tủ', tagPrefix: 'A', widthMm: 200, heightMm: 150, color: '#334155', draw: HMI_SHAPES },
+  { type: 'fuse_holder', label: 'Cầu chì (đế DIN)', category: 'Bảo vệ', tagPrefix: 'F', widthMm: 18, heightMm: 80, color: '#7a9cd1', draw: FUSE_SHAPES },
+  { type: 'surge_arrester', label: 'Chống sét lan truyền', category: 'Bảo vệ', tagPrefix: 'F', widthMm: 36, heightMm: 90, color: '#e2a03f', draw: FUSE_SHAPES },
+  { type: 'current_transformer', label: 'Biến dòng (CT)', category: 'Nguồn', tagPrefix: 'T', widthMm: 60, heightMm: 60, color: '#6b7280', draw: CT_SHAPES },
+  { type: 'soft_starter', label: 'Khởi động mềm', category: 'Nguồn', tagPrefix: 'U', widthMm: 100, heightMm: 150, color: '#8e5fb0', draw: VFD_SHAPES },
   { type: 'transformer', label: 'Biến áp', category: 'Nguồn', tagPrefix: 'T', widthMm: 100, heightMm: 90, color: '#8c6d4f', draw: TRANSFORMER_SHAPES },
   { type: 'generic', label: 'Thiết bị khác', category: 'Điều khiển', tagPrefix: '', widthMm: 50, heightMm: 80, color: '#9aa5b1', draw: [] },
   // Ducts and rails: drawn from their real length, resized freely.
