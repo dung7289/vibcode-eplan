@@ -1,0 +1,297 @@
+import { mountOf } from './panelArrange';
+import { v4 as uuid } from 'uuid';
+import type { DeviceDef, DeviceInstance, PanelSheet, Project, SchematicSheet, SymbolDef } from './types';
+import { defOf } from './data/symbolLibrary';
+import { DEVICE_BY_TYPE, deviceBox } from './data/deviceLibrary';
+import { findPart, partDeviceType } from './partLibrary';
+
+/**
+ * Wiring diagram → panel layout (EPLAN "device navigator"): every device drawn in the
+ * diagram (one per device tag, DT) gets one part in the panel layout, so none is forgotten.
+ * New parts wait to the right of the panel ("khu chờ bố trí") until they are dragged in.
+ */
+
+/** Layout part for a schematic symbol type, and how much that symbol says about the device (1 = main). */
+const PART: Record<string, [device: string, rank: number]> = {
+  mccb: ['mccb_small', 1],
+  mcb_3p: ['mcb', 1],
+  mcb_2p: ['mcb', 1],
+  mcb_1p: ['mcb', 1],
+  fuse: ['mcb', 2],
+  surge_arrester_1p: ['mcb', 2],
+  surge_arrester_2p: ['mcb', 2],
+  surge_arrester_3p: ['mcb', 2],
+  surge_arrester_4p: ['mcb', 2],
+  contactor_3p: ['contactor_small', 1],
+  // A coil without main contacts is an auxiliary relay.
+  contactor_coil: ['relay', 2],
+  timer_coil: ['relay', 2],
+  contactor_no: ['relay', 6],
+  contactor_nc: ['relay', 6],
+  thermal_relay: ['thermal_relay', 1],
+  thermal_nc: ['thermal_relay', 6],
+  push_button_no: ['indicator_lamp', 3],
+  push_button_nc: ['indicator_lamp', 3],
+  emergency_stop: ['indicator_lamp', 3],
+  selector_switch: ['indicator_lamp', 3],
+  lamp: ['indicator_lamp', 3],
+  lamp_rotating: ['indicator_lamp', 3],
+  hour_meter: ['meter', 3],
+  voltmeter: ['meter', 3],
+  ammeter: ['meter', 3],
+  current_transformer: ['generic', 3],
+  transformer: ['transformer', 1],
+  power_supply: ['power_supply', 1],
+  vfd: ['vfd', 1],
+  soft_starter: ['vfd', 1],
+  black_box: ['generic', 1],
+  black_box_free: ['generic', 1],
+  plc_io: ['plc', 4],
+  plc_do: ['plc', 4],
+  plc_ai: ['plc', 4],
+};
+
+/** Field devices drawn in the diagram but mounted outside the panel. */
+const OUTSIDE = new Set(['motor', 'motor_1p', 'flow_switch_no', 'thermal_switch_nc']);
+
+/** Spec texts that are not ratings: PLC addresses, placeholders. */
+const SPEC_IGNORED = new Set(['plc_io', 'plc_do', 'plc_ai']);
+const PLACEHOLDER = 'TÊN THIẾT BỊ';
+
+/** Name of the device kind, used when the specs do not already start with it. */
+function baseName(main: SymbolDef, device: string, types: Set<string>): string {
+  if (device === 'contactor_small') return 'Contactor 3P';
+  if (device === 'relay') return types.has('timer_coil') ? 'Rơ le thời gian' : 'Rơ le trung gian';
+  if (device === 'thermal_relay') return 'Rơ le nhiệt';
+  if (device === 'plc') return 'PLC';
+  if (device === 'power_supply') return 'Bộ nguồn';
+  return main.label.replace(/\s*\(.*?\)\s*/g, ' ').trim();
+}
+
+export interface LayoutPart {
+  tag: string;
+  type: string;
+  /** Device code for the BOM: "MCCB 3P 50A 16kA". */
+  name: string;
+  /** Ratings and texts: "50A, 16kA", "CHẠY". */
+  spec: string;
+  /** Manufacturer part given to the device in the diagram (LibraryPart.key). */
+  part?: string;
+}
+
+/** One layout part per device tag of the wiring diagram (terminals: one per strip). */
+export function schematicParts(sheets: SchematicSheet[]): Map<string, LayoutPart> {
+  type Entry = { type: string; spec: string; def: SymbolDef; rank: number; part?: string };
+  const byTag = new Map<string, Entry[]>();
+  const strips = new Map<string, Set<string>>();
+  for (const sheet of sheets) {
+    for (const sym of sheet.symbols) {
+      const def = defOf(sym);
+      const tag = sym.tag?.trim();
+      if (!def || !tag || def.potential || def.connection || OUTSIDE.has(def.type)) continue;
+      // Connection points of a black box are part of that device, not a terminal strip.
+      if (def.devicePoint) continue;
+      if (def.autoNumberSpec) {
+        const set = strips.get(tag) ?? new Set<string>();
+        if (sym.spec?.trim()) set.add(sym.spec.trim());
+        strips.set(tag, set);
+        continue;
+      }
+      if (!def.tagPrefix) continue;
+      const [, rank] = PART[def.type] ?? ['generic', 8];
+      const list = byTag.get(tag) ?? [];
+      list.push({ type: def.type, spec: sym.spec?.trim() ?? '', def, rank, part: sym.part });
+      byTag.set(tag, list);
+    }
+  }
+
+  const parts = new Map<string, LayoutPart>();
+  for (const [tag, list] of byTag) {
+    const sorted = [...list].sort((a, b) => a.rank - b.rank);
+    const main = sorted[0];
+    const device = PART[main.type]?.[0] ?? 'generic';
+    const types = new Set(list.map((e) => e.type));
+    let base = baseName(main.def, device, types);
+    const specs: string[] = [];
+    for (const e of sorted) {
+      if (!e.spec || e.spec === PLACEHOLDER || SPEC_IGNORED.has(e.type) || specs.includes(e.spec)) continue;
+      specs.push(e.spec);
+    }
+    // A black box is named by its spec ("Biến tần ABB ACS580").
+    if ((main.type === 'black_box' || main.type === 'black_box_free') && specs.length) base = specs.shift()!;
+    const ratings = specs.filter((t) => /\d/.test(t));
+    const texts = specs.filter((t) => !/\d/.test(t));
+    const firstWord = base.split(' ')[0].toLowerCase();
+    let name = base;
+    let rest = ratings;
+    if (ratings.length && ratings[0].toLowerCase().startsWith(firstWord)) {
+      name = ratings[0];
+      rest = ratings.slice(1);
+    }
+    if (rest.length) name = `${name} ${rest.join(' ')}`;
+    // Thông số: the ratings without the kind ("MCCB 3P 50A 16kA" → "3P, 50A, 16kA"), then the texts.
+    const baseWords = new Set(base.toLowerCase().split(' '));
+    const ratingWords = name
+      .split(/\s+/)
+      .filter((w) => /\d/.test(w) && !baseWords.has(w.toLowerCase()));
+    const part = sorted.find((e) => e.part)?.part;
+    parts.set(tag, { tag, type: device, name, spec: [...ratingWords, ...texts].join(', '), part });
+  }
+  for (const [tag, numbers] of strips) {
+    const nums = [...numbers].map(Number).filter((n) => Number.isFinite(n));
+    const range = nums.length ? ` (${Math.min(...nums)}–${Math.max(...nums)})` : '';
+    parts.set(tag, { tag, type: 'terminal_block', name: 'Dãy cầu đấu', spec: `${numbers.size} điểm${range}` });
+  }
+  return parts;
+}
+
+export function schematicTags(sheets: SchematicSheet[]): Set<string> {
+  return new Set(schematicParts(sheets).keys());
+}
+
+/** Part lies wholly outside the panel (still waiting in the staging area). */
+export function isStaged(d: DeviceInstance, def: DeviceDef, panel: PanelSheet): boolean {
+  const b = deviceBox(d, def);
+  return b.x1 >= panel.widthMm || b.y1 >= panel.heightMm || b.x2 <= 0 || b.y2 <= 0;
+}
+
+/** Tags renamed in the diagram (same symbol, new tag), old → new. */
+function renamedTags(prev: Project | undefined, next: Project): Map<string, string> {
+  const renames = new Map<string, string>();
+  if (!prev) return renames;
+  const before = new Map<string, string>();
+  for (const sh of prev.schematicSheets) for (const s of sh.symbols) before.set(s.id, s.tag);
+  for (const sh of next.schematicSheets) {
+    for (const s of sh.symbols) {
+      const old = before.get(s.id);
+      if (old && s.tag && old !== s.tag) renames.set(old, s.tag);
+    }
+  }
+  return renames;
+}
+
+const STAGING_GAP = 80;
+const STAGING_WIDTH = 520;
+
+/**
+ * Brings the panel layout in line with the wiring diagram: renames parts whose tag was
+ * renamed, refreshes names/specs (unless typed by hand) and adds missing parts to the
+ * staging area of `panelId`. Never deletes. Returns `project` itself when nothing changes.
+ */
+export function syncLayout(project: Project, prev: Project | undefined, panelId: string): Project {
+  if (project.layoutSync === false || !project.panelSheets.length) return project;
+  const parts = schematicParts(project.schematicSheets);
+  // A manufacturer part sets the kind, the size and the name of the layout part.
+  const sizeOf = new Map<string, { widthMm?: number; heightMm?: number }>();
+  for (const p of parts.values()) {
+    const lib = findPart(project, p.part);
+    if (!lib) {
+      p.part = undefined;
+      continue;
+    }
+    p.type = partDeviceType(lib);
+    p.name = lib.description || lib.orderNr;
+    if (p.spec === p.name) p.spec = '';
+    sizeOf.set(p.tag, { widthMm: lib.widthMm, heightMm: lib.heightMm });
+  }
+  const ignored = new Set(project.layoutIgnore ?? []);
+  const renames = renamedTags(prev, project);
+  let changed = false;
+
+  const used = new Set(project.panelSheets.flatMap((p) => p.devices.map((d) => d.tag)));
+  const willRename = (tag: string) => {
+    const to = renames.get(tag);
+    return !!to && !parts.has(tag) && !used.has(to);
+  };
+  let panelSheets = project.panelSheets.map((panel) => {
+    let touched = false;
+    // A part that only waited in the staging area, untouched, goes when its tag leaves the diagram.
+    const kept = panel.devices.filter((d) => {
+      const def = DEVICE_BY_TYPE[d.type];
+      const drop = d.fromSchematic && !d.manual && def && !parts.has(d.tag) && !willRename(d.tag) && isStaged(d, def, panel);
+      if (drop) touched = true;
+      return !drop;
+    });
+    const devices = kept.map((d) => {
+      if (!d.fromSchematic) return d;
+      let next = d;
+      if (willRename(d.tag)) next = { ...next, tag: renames.get(d.tag)! };
+      const part = parts.get(next.tag);
+      if (part && !next.manual && (next.name !== part.name || next.spec !== part.spec)) {
+        next = { ...next, name: part.name, spec: part.spec };
+      }
+      if (part?.part && next.part !== part.part) {
+        const size = sizeOf.get(part.tag);
+        next = {
+          ...next,
+          part: part.part,
+          type: part.type,
+          widthMm: size?.widthMm ?? next.widthMm,
+          heightMm: size?.heightMm ?? next.heightMm,
+        };
+      }
+      if (next !== d) touched = true;
+      return next;
+    });
+    if (!touched) return panel;
+    changed = true;
+    return { ...panel, devices };
+  });
+
+  const have = new Set(panelSheets.flatMap((p) => p.devices.map((d) => d.tag)));
+  const missing = [...parts.values()].filter((p) => !have.has(p.tag) && !ignored.has(p.tag) && DEVICE_BY_TYPE[p.type]);
+  if (missing.length) {
+    changed = true;
+    // Plate parts wait beside the mounting plate; lamps, buttons and meters beside its door, if it has one.
+    const active = panelSheets.find((p) => p.id === panelId) ?? panelSheets[0];
+    const plate = (active.door ? panelSheets.find((p) => p.id === active.ofPanel) : active) ?? panelSheets.find((p) => !p.door) ?? active;
+    const door = panelSheets.find((p) => p.door && p.ofPanel === plate.id);
+    const addedTo = new Map<string, DeviceInstance[]>();
+    for (const [target, group] of [
+      [plate, missing.filter((m) => !door || mountOf(m.type) !== 'door')],
+      [door, door ? missing.filter((m) => mountOf(m.type) === 'door') : []],
+    ] as const) {
+      if (!target || !group.length) continue;
+      const x0 = target.widthMm + STAGING_GAP;
+      // Boxes already taken in the staging area (labels under each part need ~35 mm).
+      const taken = target.devices
+        .filter((d) => DEVICE_BY_TYPE[d.type])
+        .map((d) => deviceBox(d, DEVICE_BY_TYPE[d.type]))
+        .filter((b) => b.x2 > target.widthMm);
+      const free = (x: number, y: number, w: number, h: number) =>
+        taken.every((b) => x + w + 25 <= b.x1 || b.x2 + 25 <= x || y + h + 45 <= b.y1 || b.y2 + 45 <= y);
+      const added: DeviceInstance[] = [];
+      for (const part of [...group].sort((a, b) => a.tag.localeCompare(b.tag, undefined, { numeric: true }))) {
+        const def = DEVICE_BY_TYPE[part.type];
+        const size = sizeOf.get(part.tag);
+        const w = size?.widthMm ?? def.widthMm;
+        const h = size?.heightMm ?? def.heightMm;
+        // First free spot, row by row, left to right.
+        let x = x0;
+        let y = 40;
+        search: for (y = 40; ; y += 10) {
+          for (x = x0; x + w <= x0 + Math.max(STAGING_WIDTH, w); x += 10) {
+            if (free(x, y, w, h)) break search;
+          }
+        }
+        taken.push({ x1: x, y1: y, x2: x + w, y2: y + h });
+        added.push({
+          id: uuid(),
+          type: part.type,
+          xMm: x,
+          yMm: y,
+          rotation: 0,
+          tag: part.tag,
+          name: part.name,
+          spec: part.spec,
+          fromSchematic: true,
+          ...(part.part ? { part: part.part, widthMm: w, heightMm: h } : {}),
+        });
+      }
+      addedTo.set(target.id, added);
+    }
+    panelSheets = panelSheets.map((p) => (addedTo.has(p.id) ? { ...p, devices: [...p.devices, ...addedTo.get(p.id)!] } : p));
+  }
+
+  return changed ? { ...project, panelSheets } : project;
+}

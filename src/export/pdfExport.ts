@@ -1,0 +1,317 @@
+import { jsPDF } from 'jspdf';
+import type Konva from 'konva';
+import { getStage } from '../canvasRefs';
+import { useStore } from '../store';
+import { frameGeom, paperLabel } from '../paper';
+import type { DeviceInstance, PanelSheet, PaperSetting } from '../types';
+import { cableList, panelLegend, terminalDiagram } from '../reports';
+import { layoutDimensions } from '../panelArrange';
+import { DEVICE_BY_TYPE, deviceBox } from '../data/deviceLibrary';
+import { isStaged } from '../layoutSync';
+import {
+  cableSection,
+  paginate,
+  LEGEND_COLUMNS,
+  LEGEND_ROWS,
+  renderCover,
+  renderPanelPage,
+  renderTablePage,
+  REPORT_H,
+  REPORT_W,
+  terminalSections,
+  tocSection,
+  type FooterInfo,
+  type TableSection,
+  type TocEntry,
+} from './reportPages';
+
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Snapshot the whole sheet frame at 1:1, hiding editing aids (grid, pin markers). */
+function snapshotFrame(stage: Konva.Stage, paper: PaperSetting | undefined): string {
+  const { w: FRAME_W, h: FRAME_H } = frameGeom(paper);
+  const saved = {
+    x: stage.x(),
+    y: stage.y(),
+    scaleX: stage.scaleX(),
+    scaleY: stage.scaleY(),
+    width: stage.width(),
+    height: stage.height(),
+  };
+  // (warnings such as duplicate contacts are for the designer, not for the printed drawing)
+  const hidden = [...stage.find('.pin-marker'), ...stage.find('.grid-layer'), ...stage.find('.edit-aid')].filter((n) => n.visible());
+  hidden.forEach((n) => n.visible(false));
+  stage.position({ x: 0, y: 0 });
+  stage.scale({ x: 1, y: 1 });
+  stage.size({ width: FRAME_W, height: FRAME_H });
+  try {
+    return stage.toDataURL({
+      x: 0,
+      y: 0,
+      width: FRAME_W,
+      height: FRAME_H,
+      pixelRatio: Math.min(2, 8400 / Math.max(FRAME_W, FRAME_H)),
+      mimeType: 'image/png',
+    });
+  } finally {
+    stage.size({ width: saved.width, height: saved.height });
+    stage.scale({ x: saved.scaleX, y: saved.scaleY });
+    stage.position({ x: saved.x, y: saved.y });
+    hidden.forEach((n) => n.visible(true));
+    stage.batchDraw();
+  }
+}
+
+/** Panel area to print, mm: the panel and every device placed on it (not the staging area). */
+function panelCrop(panel: PanelSheet) {
+  let x1 = 0,
+    y1 = 0,
+    x2 = panel.widthMm,
+    y2 = panel.heightMm;
+  for (const d of panel.devices) {
+    const def = DEVICE_BY_TYPE[d.type];
+    if (!def || isStaged(d, def, panel)) continue;
+    const b = deviceBox(d, def);
+    x1 = Math.min(x1, b.x1);
+    y1 = Math.min(y1, b.y1);
+    x2 = Math.max(x2, b.x2);
+    y2 = Math.max(y2, b.y2);
+  }
+  const m = 15; // tags written under the devices
+  return { x: x1 - m, y: y1 - m, w: x2 - x1 + 2 * m, h: y2 - y1 + 2 * m };
+}
+
+/** The panel at 1:1 (1 px = 1 mm) as a canvas, without grid and staging area. */
+function snapshotPanel(stage: Konva.Stage, crop: { x: number; y: number; w: number; h: number }): HTMLCanvasElement {
+  const saved = {
+    x: stage.x(),
+    y: stage.y(),
+    scaleX: stage.scaleX(),
+    scaleY: stage.scaleY(),
+    width: stage.width(),
+    height: stage.height(),
+  };
+  const hidden = [...stage.find('.grid-layer'), ...stage.find('.edit-aid')].filter((n) => n.visible());
+  hidden.forEach((n) => n.visible(false));
+  stage.position({ x: -crop.x, y: -crop.y });
+  stage.scale({ x: 1, y: 1 });
+  stage.size({ width: crop.w, height: crop.h });
+  try {
+    // ~3000 px across the sheet's drawing area, whatever the panel size
+    const pixelRatio = Math.max(0.5, Math.min(4, 3000 / Math.max(crop.w, crop.h)));
+    return stage.toCanvas({
+      x: 0,
+      y: 0,
+      width: crop.w,
+      height: crop.h,
+      pixelRatio,
+    });
+  } finally {
+    stage.size({ width: saved.width, height: saved.height });
+    stage.scale({ x: saved.scaleX, y: saved.scaleY });
+    stage.position({ x: saved.x, y: saved.y });
+    hidden.forEach((n) => n.visible(true));
+    stage.batchDraw();
+  }
+}
+
+/**
+ * Walks every schematic sheet and panel sheet, switching the active view so each
+ * one mounts its Konva stage, snapshots it, then restores the original view.
+ * The drawing set starts with a cover and a table of contents and ends with the
+ * terminal diagram and the cable list.
+ */
+export async function exportProjectToPdf(): Promise<void> {
+  const store = useStore.getState();
+  const { project } = store;
+  const originalTab = store.activeTab;
+  const originalSheetId = store.activeSheetId;
+  const originalPanelId = store.activePanelId;
+  const originalSelection = store.selection;
+  const today = new Date().toLocaleDateString('vi-VN');
+  const info = project.titleInfo ?? {};
+
+  // ---- plan the pages first, so the table of contents knows every page number
+  const terminalPages = terminalSections(terminalDiagram(project)).flatMap((sec) => {
+    const chunks = paginate(sec);
+    return chunks.map((rows, i) => ({
+      sec,
+      rows,
+      part: chunks.length > 1 ? ` (${i + 1}/${chunks.length})` : '',
+    }));
+  });
+  const cables = cableList(project);
+  const cableSec = cableSection(cables);
+  const cableChunks = cables.length ? paginate(cableSec) : [];
+  const cablePages = cableChunks.map((rows, i) => ({
+    sec: cableSec,
+    rows,
+    part: cableChunks.length > 1 ? ` (${i + 1}/${cableChunks.length})` : '',
+  }));
+
+  // Each panel / door: its drawing with the legend beside it, then the legend rows that did not fit.
+  const panelPlans = project.panelSheets.map((panel) => {
+    const legend = panelLegend(project, panel);
+    const rest = legend.slice(LEGEND_ROWS);
+    const sec: TableSection = { heading: `CHÚ THÍCH THIẾT BỊ ${panel.name} (tiếp)`, columns: LEGEND_COLUMNS, rows: rest };
+    const more = rest.length ? paginate(sec) : [];
+    return { panel, legend: legend.slice(0, LEGEND_ROWS), parts: legend.filter((r) => r[0] || !r[2].startsWith('tổng dài')).reduce((n, r) => n + Number(r[3]), 0), sec, more };
+  });
+  const panelKind = (p: PanelSheet) => (p.door ? 'Mặt cửa tủ' : 'Bố trí tủ điện');
+
+  type Planned = { kind: string; title: string; note: string };
+  const body: Planned[] = [
+    ...project.schematicSheets.map((sh) => ({
+      kind: 'Sơ đồ nguyên lý',
+      title: sh.name,
+      note: paperLabel(sh.paper),
+    })),
+    ...panelPlans.flatMap(({ panel, more }) => [
+      { kind: panelKind(panel), title: panel.name, note: `${panel.widthMm} × ${panel.heightMm} mm` },
+      ...more.map((_, i) => ({ kind: 'Chú thích thiết bị', title: `${panel.name} (tiếp${more.length > 1 ? ` ${i + 1}` : ''})`, note: '' })),
+    ]),
+    ...terminalPages.map((t) => ({
+      kind: 'Sơ đồ hàng kẹp',
+      title: t.sec.heading.replace('SƠ ĐỒ HÀNG KẸP ', 'Hàng kẹp ') + t.part,
+      note: `${t.rows.length} kẹp`,
+    })),
+    ...cablePages.map((t) => ({
+      kind: 'Danh sách cáp',
+      title: 'Danh sách cáp' + t.part,
+      note: `${t.rows.length} cáp`,
+    })),
+  ];
+  const tocCount = (n: number) =>
+    paginate(
+      tocSection(
+        Array.from({ length: n }, (_, i) => ({
+          page: String(i),
+          kind: 'x',
+          title: 'x',
+          note: '',
+        })),
+      ),
+    ).length;
+  const tocPages = tocCount(2 + body.length);
+  // Cover and contents are not numbered: schematic page n is page n of the set, as its
+  // title block and the cross-references (/n.column) say.
+  const total = body.length;
+  const tocLabel = (i: number) => (tocPages > 1 ? `ML${i + 1}` : 'ML');
+  const entries: TocEntry[] = [
+    {
+      page: 'Bìa',
+      kind: 'Trang bìa',
+      title: project.name || 'Dự án',
+      note: '',
+    },
+    {
+      page: 'ML',
+      kind: 'Mục lục',
+      title: 'Mục lục',
+      note: tocPages > 1 ? `${tocPages} trang` : '',
+    },
+    ...body.map((b, i) => ({ page: String(i + 1), ...b })),
+  ];
+  const footer = (page: string, pageTitle: string): FooterInfo => ({
+    project: project.name,
+    company: info.COMPANY ?? '',
+    drawingNo: info.DRAWING_NO ?? '',
+    pageTitle,
+    page,
+    pages: total,
+  });
+
+  // Each page in its own paper size; the document starts with the first page's.
+  let doc: jsPDF | null = null;
+  const nextPage = (paper?: PaperSetting): jsPDF => {
+    const format = (paper?.size ?? 'A3').toLowerCase();
+    const orientation = paper?.orientation ?? 'landscape';
+    if (!doc) doc = new jsPDF({ orientation, unit: 'mm', format });
+    else doc.addPage(format, orientation);
+    return doc;
+  };
+  const reportPage = (dataUrl: string) => nextPage().addImage(dataUrl, 'PNG', 0, 0, REPORT_W, REPORT_H);
+
+  reportPage(renderCover(project, footer('Bìa', 'Trang bìa'), today));
+  const toc = tocSection(entries);
+  paginate(toc).forEach((rows, i) =>
+    reportPage(renderTablePage(toc, rows, tocPages > 1 ? ` (${i + 1}/${tocPages})` : '', footer(tocLabel(i), 'Mục lục'))),
+  );
+
+  useStore.setState({
+    selection: null,
+    selectedIds: [],
+    pendingWire: null,
+    printPages: total,
+  });
+  try {
+    for (const sheet of project.schematicSheets) {
+      useStore.setState({ activeTab: 'wiring', activeSheetId: sheet.id });
+      await wait(200);
+      const stage = getStage(`wiring:${sheet.id}`);
+      if (!stage) continue;
+      const g = frameGeom(sheet.paper);
+      nextPage(sheet.paper).addImage(snapshotFrame(stage, sheet.paper), 'PNG', 0, 0, g.wMm, g.hMm);
+    }
+
+    let page = project.schematicSheets.length + 1;
+    for (const plan of panelPlans) {
+      const { panel } = plan;
+      useStore.setState({ activeTab: 'panel', activePanelId: panel.id });
+      await wait(200);
+      const stage = getStage(`panel:${panel.id}`);
+      if (stage) {
+        const crop = panelCrop(panel);
+        const waiting = (d: DeviceInstance) => !DEVICE_BY_TYPE[d.type] || isStaged(d, DEVICE_BY_TYPE[d.type], panel);
+        const { xs, ys } = layoutDimensions(panel, waiting);
+        const { dataUrl } = renderPanelPage(
+          {
+            image: snapshotPanel(stage, crop),
+            crop,
+            name: panel.name,
+            widthMm: panel.widthMm,
+            heightMm: panel.heightMm,
+            deviceCount: plan.parts,
+            door: panel.door,
+            legend: plan.legend,
+            xs,
+            ys,
+          },
+          footer(String(page), `${panel.door ? 'Mặt cửa' : 'Bố trí tủ'}: ${panel.name}`),
+        );
+        reportPage(dataUrl);
+      }
+      page++;
+      plan.more.forEach((rows, i) => {
+        const part = plan.more.length > 1 ? ` (${i + 1}/${plan.more.length})` : '';
+        reportPage(renderTablePage(plan.sec, rows, part, footer(String(page), `Chú thích thiết bị: ${panel.name}${part}`)));
+        page++;
+      });
+    }
+
+    const reports = [
+      ...terminalPages.map((t) => ({
+        ...t,
+        title: t.sec.heading.replace('SƠ ĐỒ HÀNG KẸP', 'Sơ đồ hàng kẹp'),
+      })),
+      ...cablePages.map((t) => ({ ...t, title: 'Danh sách cáp' })),
+    ];
+    for (const t of reports) {
+      reportPage(renderTablePage(t.sec, t.rows, t.part, footer(String(page), t.title + t.part)));
+      page++;
+    }
+  } finally {
+    useStore.setState({
+      printPages: null,
+      activeTab: originalTab,
+      activeSheetId: originalSheetId,
+      activePanelId: originalPanelId,
+      selection: originalSelection,
+      selectedIds: originalSelection && originalSelection.kind !== 'wire' ? [originalSelection.id] : [],
+    });
+  }
+
+  (doc ?? nextPage()).save(`${project.name || 'ban-ve'}.pdf`);
+}

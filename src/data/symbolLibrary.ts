@@ -1,0 +1,1075 @@
+import type { Pin, PinDir, SymbolDef, SymbolShape } from '../types';
+
+// IEC 60617 schematic symbols drawn the way EPLAN Electric P8 draws them
+// (thin black lines, terminal designations next to each connection point,
+// device tag written to the left). Units are canvas px on a 20px grid
+// (≈ EPLAN's 4 mm grid): every pin sits on a multiple of 20 so symbols snap
+// together and wires stay straight.
+
+const G = 20;
+
+const line = (...points: number[]): SymbolShape => ({ kind: 'line', points });
+const dashed = (...points: number[]): SymbolShape => ({ kind: 'line', points, dash: [4, 3] });
+const text = (
+  x: number,
+  y: number,
+  t: string,
+  fontSize = 9,
+  extra: { width?: number; align?: 'left' | 'center' | 'right'; bold?: boolean } = {},
+): SymbolShape => ({ kind: 'text', x, y, text: t, fontSize, ...extra });
+
+/** Polyline approximating a circular arc (angles in degrees, screen coords: +y is down). */
+function arc(cx: number, cy: number, r: number, from: number, to: number, steps = 10): SymbolShape {
+  const points: number[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const a = ((from + ((to - from) * i) / steps) * Math.PI) / 180;
+    points.push(cx + r * Math.cos(a), cy + r * Math.sin(a));
+  }
+  return { kind: 'line', points };
+}
+
+/** y where a vertical lead at x first meets a circle (cx, cy, r) coming from above. */
+function circleTop(x: number, cx: number, cy: number, r: number): number {
+  return cy - Math.sqrt(Math.max(0, r * r - (x - cx) * (x - cx)));
+}
+
+// ---------------------------------------------------------------------------
+// Multi-pole switching devices (breakers, contactor main contacts)
+// ---------------------------------------------------------------------------
+
+type PoleKind = 'breaker' | 'contactor';
+
+/** One switching pole on lead x: fixed contact at y=26, blade pivoting at y=54, total height 80. */
+function pole(x: number, kind: PoleKind): SymbolShape[] {
+  const shapes: SymbolShape[] = [line(x, 0, x, 26), line(x, 54, x - 12, 30), line(x, 54, x, 80)];
+  if (kind === 'breaker') {
+    // circuit-breaker function: small cross on the fixed contact
+    shapes.push(line(x - 3, 23, x + 3, 29), line(x - 3, 29, x + 3, 23));
+  } else {
+    // contactor function: half circle on the fixed contact
+    shapes.push(arc(x, 26, 3, 0, 180, 8));
+  }
+  return shapes;
+}
+
+function polePins(xs: number[], height: number): Pin[] {
+  return xs.flatMap((x, i) => [
+    { id: `p${2 * i + 1}`, x, y: 0, label: String(2 * i + 1) },
+    { id: `p${2 * i + 2}`, x, y: height, label: String(2 * i + 2) },
+  ]);
+}
+
+function breaker(opts: { type: string; label: string; poles: number; trip: boolean; defaultSpec: string }): SymbolDef {
+  const xs = Array.from({ length: opts.poles }, (_, i) => 2 * G + i * G);
+  const last = xs[xs.length - 1];
+  const draw: SymbolShape[] = xs.flatMap((x) => pole(x, 'breaker'));
+  if (opts.trip) {
+    // thermal-magnetic release box "I>" linked to all poles
+    draw.push({ kind: 'rect', x: 0, y: 34, width: 20, height: 16 }, text(0, 37, 'I>', 10, { width: 20, align: 'center' }));
+    draw.push(dashed(20, 42, last - 6, 42));
+  } else {
+    // manual actuator (hand lever)
+    draw.push(line(10, 36, 10, 48), line(10, 36, 14, 36), dashed(10, 42, last - 6, 42));
+  }
+  return {
+    type: opts.type,
+    label: opts.label,
+    category: 'Đóng cắt & bảo vệ',
+    width: last + G,
+    height: 4 * G,
+    pins: polePins(xs, 4 * G),
+    draw,
+    tagPrefix: 'Q',
+    defaultSpec: opts.defaultSpec,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Single contacts (aux contacts, push buttons, switches) — 40 x 60, lead at x=20
+// ---------------------------------------------------------------------------
+
+const NO_CONTACT: SymbolShape[] = [line(20, 0, 20, 22), line(20, 40, 10, 21), line(20, 40, 20, 60)];
+const NC_CONTACT: SymbolShape[] = [line(20, 0, 20, 22), line(20, 22, 30, 22), line(20, 40, 32, 19), line(20, 40, 20, 60)];
+
+/** Push-button actuator "E" on the left, dashed link to the blade. */
+const pushActuator = (bladeX: number): SymbolShape[] => [line(7, 24, 3, 24, 3, 36, 7, 36), dashed(3, 30, bladeX, 30)];
+/** Rotary / selector actuator. */
+const turnActuator = (bladeX: number): SymbolShape[] => [line(8, 24, 4, 24, 4, 36, 0, 36), dashed(4, 30, bladeX, 30)];
+/** Emergency stop mushroom head. */
+const mushroomActuator = (bladeX: number): SymbolShape[] => [arc(5, 30, 6, 90, 270, 10), line(5, 24, 5, 36), dashed(5, 30, bladeX, 30)];
+
+function contactPins(top: string, bottom: string): Pin[] {
+  return [
+    { id: 'p1', x: 20, y: 0, label: top },
+    { id: 'p2', x: 20, y: 60, label: bottom },
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Motor drives (VFD, soft starter): mains L1 L2 L3 + PE on top, motor U V W at the bottom
+// ---------------------------------------------------------------------------
+
+/** Mains pin → motor pin of a drive (the power path through it). */
+export const DRIVE_PATH: Record<string, string> = { l1: 'u', l2: 'v', l3: 'w', u: 'l1', v: 'l2', w: 'l3' };
+
+function drive(type: string, label: string, inner: SymbolShape[], defaultSpec: string): SymbolDef {
+  const xs = [20, 40, 60];
+  return {
+    type,
+    label,
+    category: 'Động cơ & nguồn',
+    width: 100,
+    height: 120,
+    pins: [
+      ...xs.map((x, i) => ({ id: `l${i + 1}`, x, y: 0, label: `L${i + 1}` })),
+      { id: 'pe', x: 80, y: 0, label: 'PE' },
+      ...xs.map((x, i) => ({ id: 'uvw'[i], x, y: 120, label: 'UVW'[i] })),
+    ],
+    draw: [
+      { kind: 'rect', x: 6, y: 20, width: 88, height: 80 },
+      ...xs.flatMap((x) => [line(x, 0, x, 20), line(x, 100, x, 120)]),
+      line(80, 0, 80, 20),
+      ...inner,
+    ],
+    tagPrefix: 'T',
+    defaultSpec,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Measuring instruments and surge arresters
+// ---------------------------------------------------------------------------
+
+/** Measuring instrument: circle with the quantity letter, leads x1 (top) / x2 (bottom). */
+function meter(type: string, label: string, letter: string): SymbolDef {
+  return {
+    type,
+    label,
+    category: 'Đo lường',
+    width: 40,
+    height: 60,
+    pins: [
+      { id: 'p1', x: 20, y: 0, label: 'X1' },
+      { id: 'p2', x: 20, y: 60, label: 'X2' },
+    ],
+    draw: [line(20, 0, 20, 17), { kind: 'circle', x: 20, y: 30, radius: 13 }, text(7, 24, letter, 13, { width: 26, align: 'center' }), line(20, 43, 20, 60)],
+    tagPrefix: 'P',
+  };
+}
+
+/** Surge arrester (EPLAN USP_n "Discharger"): per pole a box with an arrow down, poles linked. */
+function surgeArrester(poles: number): SymbolDef {
+  const xs = Array.from({ length: poles }, (_, i) => G + i * 2 * G);
+  const draw: SymbolShape[] = xs.flatMap((x) => [
+    line(x, 0, x, 16),
+    { kind: 'rect' as const, x: x - 6, y: 16, width: 12, height: 28 },
+    line(x, 16, x, 32),
+    { kind: 'line' as const, points: [x - 4, 26, x, 33, x + 4, 26], closed: true, fill: true },
+    line(x, 44, x, 60),
+  ]);
+  for (let i = 1; i < xs.length; i++) draw.push(dashed(xs[i - 1] + 6, 30, xs[i] - 6, 30));
+  return {
+    type: `surge_arrester_${poles}p`,
+    label: `Chống sét lan truyền ${poles}P`,
+    category: 'Đóng cắt & bảo vệ',
+    width: xs[xs.length - 1] + G,
+    height: 3 * G,
+    pins: polePins(xs, 3 * G).map((p) => ({ ...p, label: '' })),
+    draw,
+    tagPrefix: 'F',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Library
+// ---------------------------------------------------------------------------
+
+const MOTOR3_C = { cx: 50, cy: 66, r: 26 };
+const MOTOR1_C = { cx: 30, cy: 66, r: 26 };
+const TR = { cx: 30, r: 14, c1: 36, c2: 60 };
+
+// ---------------------------------------------------------------------------
+// Connection points (EPLAN "Verbindungssymbole"): angle, T-node, cross.
+// One point in the middle of a 2×2-grid box with a pin per wire direction; the
+// short stubs show the shape before wires are attached. Autoconnect runs a wire
+// out of every direction, so a T placed on a line splits it and branches off.
+// ---------------------------------------------------------------------------
+
+export const CONNECTION_CATEGORY = 'Điểm nối & chia dây';
+
+const DIR_VEC: Record<PinDir, [number, number]> = { U: [0, -1], D: [0, 1], L: [-1, 0], R: [1, 0] };
+
+function connection(type: string, label: string, icon: string, dirs: PinDir[]): SymbolDef {
+  const c = G;
+  const draw: SymbolShape[] = dirs.map((d) => line(c, c, c + DIR_VEC[d][0] * G, c + DIR_VEC[d][1] * G));
+  // IEC: a branching point (3 or 4 ways) is marked with a dot.
+  if (dirs.length >= 3) draw.push({ kind: 'circle', x: c, y: c, radius: 3, fill: true });
+  return {
+    type,
+    label,
+    icon,
+    category: CONNECTION_CATEGORY,
+    width: 2 * G,
+    height: 2 * G,
+    connection: true,
+    pins: dirs.map((d) => ({ id: d.toLowerCase(), x: c, y: c, dir: d })),
+    draw,
+  };
+}
+
+const CONNECTION_SYMBOLS: SymbolDef[] = [
+  connection('conn_t_right', 'Chia T rẽ phải (├)', '├', ['U', 'D', 'R']),
+  connection('conn_t_left', 'Chia T rẽ trái (┤)', '┤', ['U', 'D', 'L']),
+  connection('conn_t_down', 'Chia T xuống (┬)', '┬', ['L', 'R', 'D']),
+  connection('conn_t_up', 'Chia T lên (┴)', '┴', ['L', 'R', 'U']),
+  connection('conn_cross', 'Chia 4 (┼)', '┼', ['U', 'D', 'L', 'R']),
+  connection('conn_corner_rd', 'Góc phải-xuống (┌)', '┌', ['R', 'D']),
+  connection('conn_corner_ld', 'Góc trái-xuống (┐)', '┐', ['L', 'D']),
+  connection('conn_corner_ru', 'Góc lên-phải (└)', '└', ['U', 'R']),
+  connection('conn_corner_lu', 'Góc lên-trái (┘)', '┘', ['U', 'L']),
+];
+
+// ---------------------------------------------------------------------------
+// Start / interruption points (EPLAN "Unterbrechungsstellen"): a filled arrow with the
+// name of the line (L, N, L1, -ACL1, +24V …). The name becomes the number of every wire
+// on that connection; the points of one name on different places refer to each other.
+// ---------------------------------------------------------------------------
+
+export const POTENTIAL_CATEGORY = 'Điểm bắt đầu & điểm ngắt';
+
+/** Filled arrow head pointing right (tip at x) or down (tip at y). */
+const arrowRight = (x: number, y: number): SymbolShape => ({ kind: 'line', points: [x - 10, y - 5, x, y, x - 10, y + 5], closed: true, fill: true });
+const arrowDown = (x: number, y: number): SymbolShape => ({ kind: 'line', points: [x - 5, y - 10, x, y, x + 5, y - 10], closed: true, fill: true });
+
+const POTENTIAL_SYMBOLS: SymbolDef[] = [
+  {
+    type: 'potential_start_h',
+    label: 'Điểm bắt đầu ngang  L1 ►─',
+    category: POTENTIAL_CATEGORY,
+    width: 20,
+    height: 40,
+    pins: [{ id: 'p1', x: 20, y: 20, dir: 'R' }],
+    draw: [arrowRight(16, 20), line(16, 20, 20, 20)],
+    defaultTag: 'L1',
+    potential: 'start',
+    tagSide: 'left',
+  },
+  {
+    type: 'potential',
+    label: 'Điểm bắt đầu dọc  ▼ L1',
+    category: POTENTIAL_CATEGORY,
+    width: 40,
+    height: 40,
+    pins: [{ id: 'p1', x: 20, y: 40, dir: 'D' }],
+    draw: [arrowDown(20, 16), line(20, 16, 20, 40)],
+    defaultTag: 'L1',
+    potential: 'start',
+    tagSide: 'top',
+  },
+  {
+    type: 'potential_end_h',
+    label: 'Điểm ngắt ngang  ─► L1 (sang trang khác)',
+    category: POTENTIAL_CATEGORY,
+    width: 20,
+    height: 40,
+    pins: [{ id: 'p1', x: 0, y: 20, dir: 'L' }],
+    draw: [line(0, 20, 4, 20), arrowRight(14, 20)],
+    defaultTag: 'L1',
+    potential: 'end',
+    tagSide: 'right',
+  },
+  {
+    type: 'potential_end_v',
+    label: 'Điểm ngắt dọc  │▼ L1',
+    category: POTENTIAL_CATEGORY,
+    width: 40,
+    height: 40,
+    pins: [{ id: 'p1', x: 20, y: 0, dir: 'U' }],
+    draw: [line(20, 0, 20, 24), arrowDown(20, 34)],
+    defaultTag: 'L1',
+    potential: 'end',
+    tagSide: 'bottom',
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Black box + device connection points (EPLAN "Black Box" / "Geräteanschlusspunkt").
+// The box starts empty; the user puts connection points on its edges, as many and where
+// the real device has them. Points on the box take its tag and number 1, 2, 3 …
+// ---------------------------------------------------------------------------
+
+export const BLACK_BOX_CATEGORY = 'Hộp đen (thiết bị tự tạo)';
+
+const blackBoxShape = (w: number, h: number): Pick<SymbolDef, 'draw' | 'specInside'> => ({
+  draw: [{ kind: 'rect', x: 0, y: 0, width: w, height: h, dash: [10, 3, 2, 3] }],
+  specInside: { x: 4, y: h / 2 - 6, width: w - 8, align: 'center' },
+});
+
+/** A connection point whose wire leaves towards `dir`; a short lead into the box, number beside it. */
+function devicePoint(type: string, label: string, icon: string, dir: PinDir): SymbolDef {
+  const c = G / 2;
+  const geo: Record<PinDir, { pin: [number, number]; lead: number[]; spec: SymbolDef['specInside'] }> = {
+    U: { pin: [c, 0], lead: [c, 0, c, c], spec: { x: c + 2, y: 2, width: 30, align: 'left' } },
+    D: { pin: [c, G], lead: [c, c, c, G], spec: { x: c + 2, y: G - 11, width: 30, align: 'left' } },
+    L: { pin: [0, c], lead: [0, c, c, c], spec: { x: 1, y: c + 2, width: 30, align: 'left' } },
+    R: { pin: [G, c], lead: [c, c, G, c], spec: { x: G - 31, y: c + 2, width: 30, align: 'right' } },
+  };
+  const g = geo[dir];
+  return {
+    type,
+    label,
+    icon,
+    category: BLACK_BOX_CATEGORY,
+    width: G,
+    height: G,
+    pins: [{ id: 'p1', x: g.pin[0], y: g.pin[1], dir }],
+    draw: [line(...g.lead)],
+    tagPrefix: 'A',
+    autoNumberSpec: true,
+    specInside: g.spec,
+    devicePoint: true,
+  };
+}
+
+const BLACK_BOX_SYMBOLS: SymbolDef[] = [
+  {
+    type: 'black_box_free',
+    label: 'Hộp đen (trống, tự thêm chân)',
+    category: BLACK_BOX_CATEGORY,
+    width: 10 * G,
+    height: 6 * G,
+    pins: [],
+    ...blackBoxShape(10 * G, 6 * G),
+    resizable: { minWidth: 2 * G, minHeight: 2 * G, shape: blackBoxShape },
+    tagPrefix: 'A',
+    defaultSpec: 'TÊN THIẾT BỊ',
+  },
+  devicePoint('devpoint_u', 'Chân thiết bị - cạnh trên (dây đi lên)', '┴', 'U'),
+  devicePoint('devpoint_d', 'Chân thiết bị - cạnh dưới (dây đi xuống)', '┬', 'D'),
+  devicePoint('devpoint_l', 'Chân thiết bị - cạnh trái (dây sang trái)', '┤', 'L'),
+  devicePoint('devpoint_r', 'Chân thiết bị - cạnh phải (dây sang phải)', '├', 'R'),
+];
+
+// ---------------------------------------------------------------------------
+// Terminals (EPLAN IEC_symbol X…): tag = terminal strip (-X1), spec = terminal number,
+// numbered 1, 2, 3 … per strip whatever the kind of terminal.
+// ---------------------------------------------------------------------------
+
+export const TERMINAL_CATEGORY = 'Cầu đấu (terminal)';
+
+const circle = (x: number, y: number, radius: number, fill = false): SymbolShape => ({ kind: 'circle', x, y, radius, fill });
+
+function terminal(def: Omit<SymbolDef, 'category' | 'defaultTag' | 'autoNumberSpec'>): SymbolDef {
+  return { ...def, category: TERMINAL_CATEGORY, defaultTag: '-X1', autoNumberSpec: true };
+}
+
+const vPins = (h: number): Pin[] => [
+  { id: 'p1', x: 20, y: 0 },
+  { id: 'p2', x: 20, y: h },
+];
+
+const TERMINAL_SYMBOLS: SymbolDef[] = [
+  terminal({
+    // type kept from the first library so old drawings keep their terminals
+    type: 'terminal',
+    label: 'Cầu đấu 2 đầu - dọc (X)',
+    width: 40,
+    height: 40,
+    pins: vPins(40),
+    draw: [line(20, 0, 20, 16), circle(20, 20, 4), line(20, 24, 20, 40)],
+    specInside: { x: 26, y: 15, width: 30, align: 'left' },
+  }),
+  terminal({
+    type: 'terminal_h',
+    label: 'Cầu đấu 2 đầu - ngang (X)',
+    width: 40,
+    height: 40,
+    pins: [
+      { id: 'p1', x: 0, y: 20, dir: 'L' },
+      { id: 'p2', x: 40, y: 20, dir: 'R' },
+    ],
+    draw: [line(0, 20, 16, 20), circle(20, 20, 4), line(24, 20, 40, 20)],
+    specInside: { x: 5, y: 4, width: 30, align: 'center' },
+  }),
+  terminal({
+    type: 'terminal_1',
+    label: 'Cầu đấu 1 đầu (X1)',
+    width: 40,
+    height: 40,
+    pins: [{ id: 'p1', x: 20, y: 0 }],
+    draw: [line(20, 0, 20, 16), circle(20, 20, 4)],
+    specInside: { x: 26, y: 15, width: 30, align: 'left' },
+  }),
+  terminal({
+    type: 'terminal_4',
+    label: 'Cầu đấu 4 điểm nối (X4)',
+    width: 40,
+    height: 40,
+    pins: [
+      { id: 'p1', x: 20, y: 0, dir: 'U' },
+      { id: 'p2', x: 20, y: 40, dir: 'D' },
+      { id: 'p3', x: 0, y: 20, dir: 'L' },
+      { id: 'p4', x: 40, y: 20, dir: 'R' },
+    ],
+    draw: [line(20, 0, 20, 16), line(20, 24, 20, 40), line(0, 20, 16, 20), line(24, 20, 40, 20), circle(20, 20, 4)],
+    specInside: { x: 23, y: 5, width: 30, align: 'left' },
+  }),
+  terminal({
+    type: 'terminal_pe',
+    label: 'Cầu đấu tiếp địa PE (XPE)',
+    width: 40,
+    height: 40,
+    pins: vPins(40),
+    draw: [
+      line(20, 0, 20, 16),
+      circle(20, 20, 4),
+      line(20, 24, 20, 40),
+      // protective earth sign beside the terminal
+      line(24, 20, 30, 20),
+      line(30, 13, 30, 27),
+      line(33, 15, 33, 25),
+      line(36, 17, 36, 23),
+      circle(33, 20, 9),
+    ],
+    specInside: { x: -16, y: 15, width: 30, align: 'right' },
+  }),
+  terminal({
+    type: 'terminal_n',
+    label: 'Cầu đấu trung tính N',
+    width: 40,
+    height: 40,
+    pins: vPins(40),
+    draw: [line(20, 0, 20, 16), circle(20, 20, 4), line(20, 24, 20, 40), text(27, 4, 'N', 8, { bold: true })],
+    specInside: { x: 26, y: 15, width: 30, align: 'left' },
+  }),
+  terminal({
+    type: 'terminal_fuse',
+    label: 'Cầu đấu cầu chì (XF)',
+    width: 40,
+    height: 60,
+    pins: vPins(60),
+    draw: [
+      line(20, 0, 20, 8),
+      circle(20, 12, 4),
+      line(20, 16, 20, 60),
+      { kind: 'rect', x: 16, y: 24, width: 8, height: 22 },
+    ],
+    specInside: { x: 26, y: 7, width: 30, align: 'left' },
+  }),
+  terminal({
+    type: 'terminal_disconnect',
+    label: 'Cầu đấu tháo cắt (cách ly, XTR)',
+    width: 40,
+    height: 60,
+    pins: vPins(60),
+    draw: [
+      line(20, 0, 20, 8),
+      circle(20, 12, 4),
+      line(20, 16, 20, 24),
+      circle(20, 26.5, 2.5),
+      line(20, 29, 30, 37),
+      circle(20, 41.5, 2.5),
+      line(20, 44, 20, 60),
+    ],
+    specInside: { x: 26, y: 7, width: 30, align: 'left' },
+  }),
+  terminal({
+    type: 'terminal_diode',
+    label: 'Cầu đấu có diode (XD)',
+    width: 40,
+    height: 60,
+    pins: vPins(60),
+    draw: [
+      line(20, 0, 20, 8),
+      circle(20, 12, 4),
+      line(20, 16, 20, 26),
+      { kind: 'line', points: [13, 26, 27, 26, 20, 38], closed: true },
+      line(13, 38, 27, 38),
+      line(20, 38, 20, 60),
+    ],
+    specInside: { x: 26, y: 7, width: 30, align: 'left' },
+  }),
+  terminal({
+    type: 'terminal_led',
+    label: 'Cầu đấu cầu chì có LED báo (XFD)',
+    width: 60,
+    height: 60,
+    pins: vPins(60),
+    draw: [
+      line(20, 0, 20, 8),
+      circle(20, 12, 4),
+      line(20, 16, 20, 60),
+      { kind: 'rect', x: 16, y: 24, width: 8, height: 22 },
+      // LED across the fuse
+      line(20, 22, 36, 22, 36, 28),
+      { kind: 'line', points: [31, 28, 41, 28, 36, 36], closed: true },
+      line(31, 36, 41, 36),
+      line(36, 36, 36, 48, 20, 48),
+      line(42, 30, 47, 26),
+      line(43, 34, 48, 30),
+    ],
+    specInside: { x: 26, y: 7, width: 30, align: 'left' },
+  }),
+  {
+    // A connector is its own device (-XS1), its pins numbered apart from the terminal strip.
+    ...terminal({
+      type: 'plug_socket',
+      label: 'Đầu cắm + ổ cắm (connector XS)',
+      width: 40,
+      height: 60,
+      pins: vPins(60),
+      draw: [
+        line(20, 0, 20, 20),
+        { kind: 'rect', x: 17, y: 20, width: 6, height: 12, fill: true },
+        arc(20, 30, 8, 0, 180, 12),
+        line(20, 38, 20, 60),
+      ],
+      specInside: { x: 30, y: 22, width: 30, align: 'left' },
+    }),
+    defaultTag: '-XS1',
+  },
+];
+
+export const SYMBOL_LIBRARY: SymbolDef[] = [
+  ...CONNECTION_SYMBOLS,
+  ...POTENTIAL_SYMBOLS,
+
+  // ---------------- Đóng cắt & bảo vệ ----------------
+  breaker({ type: 'mccb', label: 'MCCB 3P', poles: 3, trip: true, defaultSpec: 'MCCB 3P 50A' }),
+  breaker({ type: 'mcb_3p', label: 'MCB 3P', poles: 3, trip: false, defaultSpec: 'MCB 3P 10A 6kA' }),
+  breaker({ type: 'mcb_2p', label: 'MCB 2P', poles: 2, trip: false, defaultSpec: 'MCB 2P 16A' }),
+  breaker({ type: 'mcb_1p', label: 'MCB 1P', poles: 1, trip: false, defaultSpec: 'MCB 1P 6A' }),
+  {
+    type: 'fuse',
+    label: 'Cầu chì',
+    category: 'Đóng cắt & bảo vệ',
+    width: 40,
+    height: 60,
+    pins: contactPins('1', '2'),
+    draw: [line(20, 0, 20, 60), { kind: 'rect', x: 14, y: 16, width: 12, height: 28 }],
+    tagPrefix: 'F',
+    defaultSpec: '2A',
+  },
+  {
+    type: 'thermal_relay',
+    label: 'Rơ le nhiệt 3P (phần động lực)',
+    category: 'Đóng cắt & bảo vệ',
+    width: 80,
+    height: 80,
+    pins: polePins([20, 40, 60], 80),
+    draw: [
+      ...[20, 40, 60].flatMap((x) => [
+        line(x, 0, x, 28),
+        { kind: 'rect' as const, x: x - 7, y: 28, width: 14, height: 24 },
+        line(x, 28, x, 34, x - 3, 34, x - 3, 46, x, 46, x, 52),
+        line(x, 52, x, 80),
+      ]),
+      dashed(67, 40, 80, 40),
+    ],
+    tagPrefix: 'F',
+    defaultSpec: '9-13A',
+  },
+  {
+    type: 'thermal_nc',
+    label: 'Tiếp điểm rơ le nhiệt 95-96',
+    category: 'Đóng cắt & bảo vệ',
+    width: 40,
+    height: 60,
+    pins: contactPins('95', '96'),
+    draw: [...NC_CONTACT, line(9, 24, 9, 27, 5, 27, 5, 33, 9, 33, 9, 36), dashed(9, 30, 25, 30)],
+    tagPrefix: 'F',
+  },
+
+  // ---------------- Khởi động từ & rơ le ----------------
+  {
+    type: 'contactor_3p',
+    label: 'Contactor 3P (tiếp điểm chính)',
+    category: 'Khởi động từ & rơ le',
+    width: 80,
+    height: 80,
+    pins: polePins([20, 40, 60], 80),
+    draw: [...[20, 40, 60].flatMap((x) => pole(x, 'contactor')), dashed(2, 42, 54, 42)],
+    tagPrefix: 'K',
+  },
+  {
+    type: 'contactor_coil',
+    label: 'Cuộn hút contactor / rơ le',
+    category: 'Khởi động từ & rơ le',
+    width: 40,
+    height: 60,
+    pins: [
+      { id: 'a1', x: 20, y: 0, label: 'A1' },
+      { id: 'a2', x: 20, y: 60, label: 'A2' },
+    ],
+    draw: [line(20, 0, 20, 20), { kind: 'rect', x: 8, y: 20, width: 24, height: 20 }, line(20, 40, 20, 60)],
+    tagPrefix: 'K',
+    defaultSpec: '220VAC',
+  },
+  {
+    type: 'timer_coil',
+    label: 'Cuộn hút timer (trễ đóng)',
+    category: 'Khởi động từ & rơ le',
+    width: 40,
+    height: 60,
+    pins: [
+      { id: 'a1', x: 20, y: 0, label: 'A1' },
+      { id: 'a2', x: 20, y: 60, label: 'A2' },
+    ],
+    draw: [
+      line(20, 0, 20, 20),
+      { kind: 'rect', x: 4, y: 20, width: 32, height: 20 },
+      { kind: 'rect', x: 26, y: 20, width: 10, height: 20, fill: true },
+      line(20, 40, 20, 60),
+    ],
+    tagPrefix: 'KT',
+  },
+  {
+    type: 'contactor_no',
+    label: 'Tiếp điểm thường mở (NO)',
+    category: 'Khởi động từ & rơ le',
+    width: 40,
+    height: 60,
+    pins: contactPins('13', '14'),
+    draw: NO_CONTACT,
+    tagPrefix: 'K',
+  },
+  {
+    type: 'contactor_nc',
+    label: 'Tiếp điểm thường đóng (NC)',
+    category: 'Khởi động từ & rơ le',
+    width: 40,
+    height: 60,
+    pins: contactPins('21', '22'),
+    draw: NC_CONTACT,
+    tagPrefix: 'K',
+  },
+
+  // ---------------- Nút nhấn, công tắc, đèn ----------------
+  {
+    type: 'push_button_no',
+    label: 'Nút nhấn NO (chạy)',
+    category: 'Nút nhấn & đèn báo',
+    width: 40,
+    height: 60,
+    pins: contactPins('13', '14'),
+    draw: [...NO_CONTACT, ...pushActuator(15)],
+    tagPrefix: 'S',
+    defaultSpec: 'CHẠY',
+  },
+  {
+    type: 'push_button_nc',
+    label: 'Nút nhấn NC (dừng)',
+    category: 'Nút nhấn & đèn báo',
+    width: 40,
+    height: 60,
+    pins: contactPins('11', '12'),
+    draw: [...NC_CONTACT, ...pushActuator(26)],
+    tagPrefix: 'S',
+    defaultSpec: 'DỪNG',
+  },
+  {
+    type: 'emergency_stop',
+    label: 'Nút dừng khẩn (E-Stop)',
+    category: 'Nút nhấn & đèn báo',
+    width: 40,
+    height: 60,
+    pins: contactPins('11', '12'),
+    draw: [...NC_CONTACT, ...mushroomActuator(26)],
+    tagPrefix: 'S',
+    defaultSpec: 'DỪNG KHẨN',
+  },
+  {
+    type: 'selector_switch',
+    label: 'Công tắc xoay (AUTO/MAN)',
+    category: 'Nút nhấn & đèn báo',
+    width: 40,
+    height: 60,
+    pins: contactPins('13', '14'),
+    draw: [...NO_CONTACT, ...turnActuator(15)],
+    tagPrefix: 'S',
+    defaultSpec: 'AUTO-0-MAN',
+  },
+  {
+    type: 'lamp',
+    label: 'Đèn báo',
+    category: 'Nút nhấn & đèn báo',
+    width: 40,
+    height: 60,
+    pins: [
+      { id: 'p1', x: 20, y: 0, label: 'X1' },
+      { id: 'p2', x: 20, y: 60, label: 'X2' },
+    ],
+    draw: [
+      line(20, 0, 20, 20),
+      { kind: 'circle', x: 20, y: 30, radius: 10 },
+      line(13, 23, 27, 37),
+      line(13, 37, 27, 23),
+      line(20, 40, 20, 60),
+    ],
+    tagPrefix: 'H',
+    defaultSpec: 'XANH',
+  },
+  {
+    // EPLAN IEC_symbol HRL "Rotating lamp": lamp with a turning arrow over it
+    type: 'lamp_rotating',
+    label: 'Đèn xoay (đèn quay cảnh báo)',
+    category: 'Nút nhấn & đèn báo',
+    width: 40,
+    height: 60,
+    pins: [
+      { id: 'p1', x: 20, y: 0, label: 'X1' },
+      { id: 'p2', x: 20, y: 60, label: 'X2' },
+    ],
+    draw: [
+      line(20, 0, 20, 20),
+      { kind: 'circle', x: 20, y: 30, radius: 10 },
+      line(13, 23, 27, 37),
+      line(13, 37, 27, 23),
+      line(20, 40, 20, 60),
+      arc(20, 30, 15, 200, 340, 12),
+      { kind: 'line', points: [33, 19, 34, 25, 29, 23], closed: true, fill: true },
+    ],
+    tagPrefix: 'H',
+    defaultSpec: 'ĐÈN XOAY',
+  },
+  {
+    // EPLAN IEC_symbol: contact worked by a measured quantity, actuator marked "F" (flow)
+    type: 'flow_switch_no',
+    label: 'Công tắc dòng chảy F (NO)',
+    category: 'Nút nhấn & đèn báo',
+    width: 60,
+    height: 60,
+    pins: [
+      { id: 'p1', x: 40, y: 0, label: '13' },
+      { id: 'p2', x: 40, y: 60, label: '14' },
+    ],
+    draw: [
+      line(40, 0, 40, 22),
+      line(40, 40, 30, 21),
+      line(40, 40, 40, 60),
+      text(0, 25, 'F', 10, { bold: true }),
+      line(8, 30, 12, 30),
+      arc(15, 30, 3, 180, 360, 6),
+      dashed(18, 30, 35, 30),
+    ],
+    tagPrefix: 'S',
+  },
+  {
+    // EPLAN IEC_symbol: break contact worked by a thermal (bimetal) element in a box
+    type: 'thermal_switch_nc',
+    label: 'Tiếp điểm NC tác động nhiệt (NC)',
+    category: 'Nút nhấn & đèn báo',
+    width: 40,
+    height: 60,
+    pins: contactPins('11', '12'),
+    draw: [
+      ...NC_CONTACT,
+      { kind: 'rect', x: 0, y: 23, width: 14, height: 14 },
+      line(3, 33, 3, 27, 7, 27, 7, 33, 11, 33, 11, 27),
+      dashed(14, 30, 25, 30),
+    ],
+    tagPrefix: 'S',
+  },
+
+  // ---------------- Đo lường ----------------
+  meter('voltmeter', 'Đồng hồ Vôn (V)', 'V'),
+  meter('ammeter', 'Đồng hồ Ampe (A)', 'A'),
+  {
+    type: 'hour_meter',
+    label: 'Đồng hồ đếm giờ (h)',
+    category: 'Đo lường',
+    width: 40,
+    height: 60,
+    pins: [
+      { id: 'p1', x: 20, y: 0, label: 'X1' },
+      { id: 'p2', x: 20, y: 60, label: 'X2' },
+    ],
+    draw: [
+      line(20, 0, 20, 16),
+      { kind: 'rect', x: 8, y: 16, width: 24, height: 28 },
+      line(8, 22, 32, 22),
+      text(8, 27, 'h', 12, { width: 24, align: 'center' }),
+      line(20, 44, 20, 60),
+    ],
+    tagPrefix: 'P',
+  },
+
+  // ---------------- Chống sét ----------------
+  surgeArrester(1),
+  surgeArrester(2),
+  surgeArrester(3),
+  surgeArrester(4),
+
+  // ---------------- Phụ tải & nguồn ----------------
+  {
+    type: 'motor',
+    label: 'Động cơ 3 pha M 3~',
+    category: 'Động cơ & nguồn',
+    width: 100,
+    height: 100,
+    pins: [
+      { id: 'p1', x: 20, y: 0, label: 'U1' },
+      { id: 'p2', x: 40, y: 0, label: 'V1' },
+      { id: 'p3', x: 60, y: 0, label: 'W1' },
+      { id: 'pe', x: 80, y: 0, label: 'PE' },
+    ],
+    draw: [
+      { kind: 'circle', x: MOTOR3_C.cx, y: MOTOR3_C.cy, radius: MOTOR3_C.r },
+      ...[20, 40, 60].map((x) => line(x, 0, x, circleTop(x, MOTOR3_C.cx, MOTOR3_C.cy, MOTOR3_C.r))),
+      line(80, 0, 80, 66, 76, 66),
+      text(30, 52, 'M', 16, { width: 40, align: 'center' }),
+      text(30, 70, '3~', 11, { width: 40, align: 'center' }),
+    ],
+    tagPrefix: 'M',
+    defaultSpec: '7.5kW',
+  },
+  {
+    type: 'motor_1p',
+    label: 'Động cơ 1 pha M 1~',
+    category: 'Động cơ & nguồn',
+    width: 80,
+    height: 100,
+    pins: [
+      { id: 'p1', x: 20, y: 0, label: 'L' },
+      { id: 'p2', x: 40, y: 0, label: 'N' },
+      { id: 'pe', x: 60, y: 0, label: 'PE' },
+    ],
+    draw: [
+      { kind: 'circle', x: MOTOR1_C.cx, y: MOTOR1_C.cy, radius: MOTOR1_C.r },
+      ...[20, 40].map((x) => line(x, 0, x, circleTop(x, MOTOR1_C.cx, MOTOR1_C.cy, MOTOR1_C.r))),
+      line(60, 0, 60, 66, 56, 66),
+      text(10, 52, 'M', 16, { width: 40, align: 'center' }),
+      text(10, 70, '1~', 11, { width: 40, align: 'center' }),
+    ],
+    tagPrefix: 'M',
+  },
+  drive('vfd', 'Biến tần 3 pha (VFD)', [line(10, 92, 90, 28), text(14, 34, 'f1', 11), text(62, 72, 'f2', 11), text(54, 32, '~', 14), text(16, 70, '~', 14)], '7.5kW'),
+  drive('soft_starter', 'Khởi động mềm 3 pha', [line(14, 88, 34, 88, 74, 40, 88, 40), text(10, 32, 'SOFT', 9, { bold: true }), text(10, 44, 'START', 9, { bold: true })], '7.5kW'),
+  {
+    type: 'transformer',
+    label: 'Biến áp 1 pha',
+    category: 'Động cơ & nguồn',
+    width: 60,
+    height: 100,
+    pins: [
+      { id: 'p1', x: 20, y: 0, label: '1' },
+      { id: 'p2', x: 40, y: 0, label: '2' },
+      { id: 'p3', x: 20, y: 100, label: '3' },
+      { id: 'p4', x: 40, y: 100, label: '4' },
+    ],
+    draw: [
+      { kind: 'circle', x: TR.cx, y: TR.c1, radius: TR.r },
+      { kind: 'circle', x: TR.cx, y: TR.c2, radius: TR.r },
+      ...[20, 40].flatMap((x) => {
+        const dy = Math.sqrt(TR.r * TR.r - (x - TR.cx) * (x - TR.cx));
+        return [line(x, 0, x, TR.c1 - dy), line(x, TR.c2 + dy, x, 100)];
+      }),
+    ],
+    tagPrefix: 'T',
+    defaultSpec: '220/24VAC',
+  },
+  {
+    type: 'power_supply',
+    label: 'Bộ nguồn AC/DC',
+    category: 'Động cơ & nguồn',
+    width: 80,
+    height: 100,
+    pins: [
+      { id: 'l', x: 20, y: 0, label: 'L' },
+      { id: 'n', x: 40, y: 0, label: 'N' },
+      { id: 'pe', x: 60, y: 0, label: 'PE' },
+      { id: 'vp', x: 20, y: 100, label: '+' },
+      { id: 'vn', x: 40, y: 100, label: '-' },
+    ],
+    draw: [
+      line(20, 0, 20, 24),
+      line(40, 0, 40, 24),
+      line(60, 0, 60, 24),
+      { kind: 'rect', x: 0, y: 24, width: 80, height: 52 },
+      line(0, 76, 80, 24),
+      text(6, 26, '~', 18),
+      line(52, 62, 72, 62),
+      { kind: 'line', points: [52, 67, 72, 67], dash: [3, 2] },
+      line(20, 76, 20, 100),
+      line(40, 76, 40, 100),
+    ],
+    tagPrefix: 'V',
+    defaultSpec: '220VAC/24VDC',
+  },
+  {
+    type: 'current_transformer',
+    label: 'Biến dòng (CT)',
+    category: 'Động cơ & nguồn',
+    width: 80,
+    height: 60,
+    pins: [
+      { id: 'p1', x: 20, y: 0, label: 'P1' },
+      { id: 'p2', x: 20, y: 60, label: 'P2' },
+      { id: 's1', x: 60, y: 20, label: 'S1', dir: 'R' },
+      { id: 's2', x: 60, y: 40, label: 'S2', dir: 'R' },
+    ],
+    draw: [
+      line(20, 0, 20, 60),
+      { kind: 'circle', x: 20, y: 30, radius: 10 },
+      line(28.7, 25, 40, 20, 60, 20),
+      line(28.7, 35, 40, 40, 60, 40),
+    ],
+    tagPrefix: 'TI',
+    defaultSpec: '100/5A',
+  },
+
+  // ---------------- PLC & thiết bị ----------------
+  // One PLC point drawn where it is used (EPLAN "PLC connection point" in the multi-line
+  // diagram): pick the card and its point, the box then shows the point's description
+  // (DI a.0), address and function text, and its terminal number at the pin.
+  {
+    type: 'plc_io',
+    label: 'PLC - đầu vào số (DI)',
+    category: 'PLC & thiết bị',
+    width: 80,
+    height: 60,
+    pins: [{ id: 'p1', x: 20, y: 0, label: '' }],
+    draw: [line(20, 0, 20, 20), { kind: 'rect', x: 0, y: 20, width: 80, height: 36 }, text(2, 21, 'DI', 7)],
+    tagPrefix: 'A',
+    defaultSpec: 'I0.0',
+    specInside: { x: 0, y: 33, width: 80, align: 'center' },
+    plcPoint: 'DI',
+  },
+  {
+    type: 'plc_do',
+    label: 'PLC - đầu ra số (DO)',
+    category: 'PLC & thiết bị',
+    width: 80,
+    height: 60,
+    pins: [{ id: 'p1', x: 20, y: 60, label: '' }],
+    draw: [{ kind: 'rect', x: 0, y: 4, width: 80, height: 36 }, text(2, 5, 'DO', 7), line(20, 40, 20, 60)],
+    tagPrefix: 'A',
+    defaultSpec: 'Q0.0',
+    specInside: { x: 0, y: 17, width: 80, align: 'center' },
+    plcPoint: 'DQ',
+  },
+  {
+    type: 'plc_ai',
+    label: 'PLC - đầu vào analog (AI)',
+    category: 'PLC & thiết bị',
+    width: 80,
+    height: 60,
+    pins: [
+      { id: 'p1', x: 20, y: 0, label: '+' },
+      { id: 'p2', x: 40, y: 0, label: '-' },
+    ],
+    draw: [line(20, 0, 20, 20), line(40, 0, 40, 20), { kind: 'rect', x: 0, y: 20, width: 80, height: 36 }, text(2, 21, 'AI', 7)],
+    tagPrefix: 'A',
+    defaultSpec: 'IW64',
+    specInside: { x: 0, y: 33, width: 80, align: 'center' },
+    plcPoint: 'AI',
+    wireSuffix: ['+', '-'],
+  },
+  {
+    type: 'plc_ao',
+    label: 'PLC - đầu ra analog (AO)',
+    category: 'PLC & thiết bị',
+    width: 80,
+    height: 60,
+    pins: [
+      { id: 'p1', x: 20, y: 60, label: '+' },
+      { id: 'p2', x: 40, y: 60, label: '-' },
+    ],
+    draw: [{ kind: 'rect', x: 0, y: 4, width: 80, height: 36 }, text(2, 5, 'AO', 7), line(20, 40, 20, 60), line(40, 40, 40, 60)],
+    tagPrefix: 'A',
+    defaultSpec: 'QW64',
+    specInside: { x: 0, y: 17, width: 80, align: 'center' },
+    plcPoint: 'AQ',
+    wireSuffix: ['+', '-'],
+  },
+  {
+    // RS485 port (Modbus RTU…): its wires are named after the port, RS485+ / RS485- / RS485.0V.
+    type: 'plc_rs485',
+    label: 'Cổng RS485 (D+ / D− / 0V)',
+    category: 'PLC & thiết bị',
+    width: 80,
+    height: 60,
+    pins: [
+      { id: 'p1', x: 20, y: 0, label: 'D+' },
+      { id: 'p2', x: 40, y: 0, label: 'D-' },
+      { id: 'p3', x: 60, y: 0, label: '0V' },
+    ],
+    draw: [line(20, 0, 20, 20), line(40, 0, 40, 20), line(60, 0, 60, 20), { kind: 'rect', x: 0, y: 20, width: 80, height: 36 }, text(2, 21, '485', 7)],
+    tagPrefix: 'A',
+    defaultSpec: 'RS485',
+    specInside: { x: 0, y: 33, width: 80, align: 'center' },
+    wireSuffix: ['+', '-', '.0V'],
+  },
+  {
+    // Old fixed 8-pin box: kept so drawings made with it still open.
+    type: 'black_box',
+    label: 'Thiết bị (hộp đen cũ, 8 chân)',
+    category: 'PLC & thiết bị',
+    hidden: true,
+    width: 100,
+    height: 80,
+    pins: [
+      ...[20, 40, 60, 80].map((x, i) => ({ id: `t${i + 1}`, x, y: 0, label: String(i + 1) })),
+      ...[20, 40, 60, 80].map((x, i) => ({ id: `b${i + 1}`, x, y: 80, label: String(i + 5) })),
+    ],
+    draw: [
+      ...[20, 40, 60, 80].flatMap((x) => [line(x, 0, x, 20), line(x, 60, x, 80)]),
+      { kind: 'rect', x: 0, y: 20, width: 100, height: 40, dash: [10, 3, 2, 3] },
+    ],
+    tagPrefix: 'A',
+    defaultSpec: 'TÊN THIẾT BỊ',
+    specInside: { x: 0, y: 35, width: 100, align: 'center' },
+  },
+
+  ...BLACK_BOX_SYMBOLS,
+  ...TERMINAL_SYMBOLS,
+
+  // ---------------- Cơ bản ----------------
+  {
+    type: 'junction',
+    label: 'Điểm nối (chấm, nối dây bằng tay)',
+    icon: '•',
+    category: CONNECTION_CATEGORY,
+    width: 20,
+    height: 20,
+    pins: [{ id: 'p1', x: 10, y: 10 }],
+    draw: [{ kind: 'circle', x: 10, y: 10, radius: 3, fill: true }],
+    connection: true,
+  },
+  {
+    type: 'ground',
+    label: 'Tiếp địa (PE)',
+    category: 'Cơ bản',
+    width: 40,
+    height: 40,
+    pins: [{ id: 'p1', x: 20, y: 0, label: 'PE' }],
+    draw: [line(20, 0, 20, 16), line(8, 16, 32, 16), line(12, 22, 28, 22), line(16, 28, 24, 28)],
+  },
+];
+
+export const SYMBOL_BY_TYPE: Record<string, SymbolDef> = Object.fromEntries(
+  SYMBOL_LIBRARY.map((s) => [s.type, s]),
+);
+
+export const SYMBOL_GRID = G;
+
+const sizedDefs = new Map<string, SymbolDef>();
+
+/**
+ * The definition a placed symbol is drawn with: the library one, or for a black box the
+ * library one at the instance's own size (cached, so it stays the same object).
+ */
+export function defOf(sym: { type: string; width?: number; height?: number }): SymbolDef | undefined {
+  const def = SYMBOL_BY_TYPE[sym.type];
+  if (!def?.resizable) return def;
+  const w = Math.max(def.resizable.minWidth, sym.width ?? def.width);
+  const h = Math.max(def.resizable.minHeight, sym.height ?? def.height);
+  if (w === def.width && h === def.height) return def;
+  const key = `${sym.type}|${w}|${h}`;
+  let sized = sizedDefs.get(key);
+  if (!sized) {
+    sized = { ...def, width: w, height: h, ...def.resizable.shape(w, h) };
+    sizedDefs.set(key, sized);
+  }
+  return sized;
+}

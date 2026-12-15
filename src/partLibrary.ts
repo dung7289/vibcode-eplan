@@ -1,0 +1,195 @@
+import { create } from 'zustand';
+import type { LibraryPart, PartConnection, Project, SymbolInstance } from './types';
+import { plcAddress, type PlcStarts } from './plcAddress';
+import { plcChannel, plcIo } from './import/partImport';
+import { getMeta, setMeta } from './persistence/projectDb';
+import { DEVICE_BY_TYPE } from './data/deviceLibrary';
+
+/**
+ * Manufacturer parts library (EPLAN "Artikelverwaltung"), in two places:
+ * - project library: Project.partLibrary, saved in the project file, so the drawing opens
+ *   the same on any computer. A part used in the drawing is copied here by itself.
+ * - global library: every project on this computer (browser IndexedDB).
+ */
+
+export type PartScope = 'project' | 'global';
+
+const GLOBAL_KEY = 'partLibrary.global';
+
+interface GlobalParts {
+  parts: LibraryPart[];
+  loaded: boolean;
+}
+
+export const useGlobalParts = create<GlobalParts>(() => ({ parts: [], loaded: false }));
+
+let loading: Promise<void> | null = null;
+
+export function loadGlobalParts(): Promise<void> {
+  loading ??= getMeta<LibraryPart[]>(GLOBAL_KEY)
+    .then((parts) => useGlobalParts.setState({ parts: parts ?? [], loaded: true }))
+    .catch(() => useGlobalParts.setState({ loaded: true }));
+  return loading;
+}
+
+export function setGlobalParts(parts: LibraryPart[]): void {
+  useGlobalParts.setState({ parts, loaded: true });
+  void setMeta(GLOBAL_KEY, parts);
+}
+
+/** `parts` added to `list`: a part with the same key replaces the old one. */
+export function mergeParts(list: LibraryPart[], parts: LibraryPart[]): LibraryPart[] {
+  const byKey = new Map(list.map((p) => [p.key, p]));
+  for (const p of parts) byKey.set(p.key, p);
+  return [...byKey.values()].sort((a, b) => a.manufacturer.localeCompare(b.manufacturer) || a.orderNr.localeCompare(b.orderNr));
+}
+
+/** The part `key`: the project's copy first, else the global library's. */
+export function findPart(project: Project, key: string | undefined): LibraryPart | undefined {
+  if (!key) return undefined;
+  return project.partLibrary?.find((p) => p.key === key) ?? useGlobalParts.getState().parts.find((p) => p.key === key);
+}
+
+/** Project with part `key` in its own library (copied from the global one when missing). */
+export function withProjectPart(project: Project, key: string | undefined): Project {
+  if (!key || project.partLibrary?.some((p) => p.key === key)) return project;
+  const part = useGlobalParts.getState().parts.find((p) => p.key === key);
+  return part ? { ...project, partLibrary: mergeParts(project.partLibrary ?? [], [part]) } : project;
+}
+
+/** Keys of the parts used in the drawing (diagram or layout). */
+export function usedPartKeys(project: Project): Set<string> {
+  const keys = new Set<string>();
+  for (const sh of project.schematicSheets) for (const s of sh.symbols) if (s.part) keys.add(s.part);
+  for (const p of project.panelSheets) for (const d of p.devices) if (d.part) keys.add(d.part);
+  return keys;
+}
+
+/** Layout device kind of a part: the one chosen, else guessed from its text and letter code. */
+export function partDeviceType(part: LibraryPart): string {
+  if (part.deviceType && DEVICE_BY_TYPE[part.deviceType]) return part.deviceType;
+  const t = `${part.description} ${part.series ?? ''} ${part.typeNr ?? ''}`.toLowerCase();
+  const has = (re: RegExp) => re.test(t);
+  if (has(/\b(cpu|plc|simatic|s7-|logo!|modicon|signal module|sm \d|digital (input|output)|analog|i\/o|io-link|profinet|interface module)/)) return 'plc';
+  if (has(/(frequency|inverter|sinamics|altivar|\bvfd\b|drive|biến tần|soft ?start)/)) return 'vfd';
+  if (has(/(power supply|sitop|nguồn|psu)/)) return 'power_supply';
+  if (has(/(overload|3ru|lrd|rơ le nhiệt|thermal)/)) return 'thermal_relay';
+  if (has(/(contactor|3rt|lc1|khởi động từ)/)) return 'contactor_small';
+  if (has(/(mccb|molded case|3va|nsx|compact)/)) return 'mccb_small';
+  if (has(/(mcb|miniature circuit|5sl|5sy|ic60|circuit breaker|aptomat)/)) return 'mcb';
+  if (has(/(relay|relais|rơ le)/)) return 'relay';
+  if (has(/(terminal|klemme|cầu đấu)/)) return 'terminal_block';
+  if (has(/(pilot light|indicator|push ?button|đèn báo|nút nhấn)/)) return 'indicator_lamp';
+  if (has(/(meter|đồng hồ)/)) return 'meter';
+  if (has(/(transformer|biến áp)/)) return 'transformer';
+  return 'generic';
+}
+
+/** Tag letter of new devices of this part. */
+export function partLetter(part: LibraryPart): string {
+  const l = part.codeLetter?.trim().toUpperCase();
+  if (l && /^[A-Z]{1,3}$/.test(l)) return l;
+  return DEVICE_BY_TYPE[partDeviceType(part)]?.tagPrefix || 'A';
+}
+
+/** Short one-line name: "Siemens 6ES7212-1AE40-0XB0". */
+export function partTitle(part: LibraryPart): string {
+  return `${part.manufacturer} ${part.orderNr}`.trim();
+}
+
+const G = 20;
+
+/** Pitch of the connection points of a part: 8 mm, as in EPLAN's PLC macros (2 grid steps). */
+const PITCH = 2 * G;
+
+/**
+ * Edge of every point: the real device's (EDZ positions); else plugs with outputs (DQ, AQ)
+ * at the bottom and the rest on top, as on a PLC card; else a long row split in two at the
+ * plug boundary nearest the middle.
+ */
+function pointRows(conns: PartConnection[]): { edge: 'top' | 'bottom'; conns: PartConnection[] }[] {
+  let bottom: (c: PartConnection, i: number) => boolean;
+  if (conns.some((c) => c.side)) {
+    bottom = (c) => c.side === 'bottom';
+  } else if (conns.some((c) => c.io)) {
+    const outPlugs = new Set(conns.filter((c) => c.io === 'DQ' || c.io === 'AQ').map((c) => c.group ?? ''));
+    bottom = (c) => outPlugs.has(c.group ?? '');
+    if (conns.every((c, i) => bottom(c, i))) bottom = () => false;
+  } else {
+    let split = conns.length;
+    if (conns.length > 16) {
+      split = Math.ceil(conns.length / 2);
+      const bounds = conns.map((_, i) => i).filter((i) => i > 0 && conns[i].group !== conns[i - 1].group);
+      if (bounds.length) split = bounds.reduce((a, b) => (Math.abs(b - conns.length / 2) < Math.abs(a - conns.length / 2) ? b : a));
+    }
+    bottom = (_, i) => i >= split;
+  }
+  return [
+    { edge: 'top' as const, conns: conns.filter((c, i) => !bottom(c, i)) },
+    { edge: 'bottom' as const, conns: conns.filter((c, i) => bottom(c, i)) },
+  ].filter((r) => r.conns.length);
+}
+
+/**
+ * Diagram symbols of a part with connection points: a black box with one device
+ * connection point per point, as EPLAN draws a PLC card: points 8 mm apart on the edge they
+ * are on on the real device, the point's number right of it, its PLC address below that
+ * (from `starts`, the card's first byte of each kind), its description written up along the
+ * point. A gap separates the plugs; the plug name is kept in the point's properties.
+ */
+export function partSymbols(
+  part: LibraryPart,
+  x: number,
+  y: number,
+  tag: string,
+  starts?: PlcStarts,
+): Omit<SymbolInstance, 'id'>[] {
+  const conns: PartConnection[] = part.connections.length
+    ? part.connections
+        // Parts imported before PLC kinds were read: from their description now ("n.c." left out).
+        .filter((c) => !/^n\.?\s?c\.?$/i.test(c.text ?? ''))
+        .map((c) => {
+          if (c.io || !plcIo(c.text)) return c;
+          const io = plcIo(c.text);
+          return { ...c, io, channel: plcChannel(c.text, null) };
+        })
+    : [{ designation: '1' }, { designation: '2' }];
+  const rows = pointRows(conns);
+  // Slot of every point along its row, one empty slot between plugs.
+  const slots = rows.map(({ conns: row }) => {
+    let slot = 0;
+    return row.map((c, i) => {
+      if (i > 0 && c.group !== row[i - 1].group) slot += 1;
+      return slot++;
+    });
+  });
+  const lastSlot = Math.max(...slots.map((s) => s[s.length - 1]));
+  // First point one pitch in from the left edge, one pitch after the last.
+  const width = (lastSlot + 2) * PITCH;
+  const longest = Math.max(0, ...conns.map((c) => (c.text ?? '').length));
+  const textSpace = Math.ceil((longest * 5.5 + 20) / G) * G;
+  const height = Math.max(4 * G, rows.length === 2 ? 2 * textSpace + 3 * G : textSpace + 3 * G);
+
+  const out: Omit<SymbolInstance, 'id'>[] = [
+    { type: 'black_box_free', x, y, rotation: 0, tag, spec: part.description || part.orderNr, width, height, part: part.key },
+  ];
+  rows.forEach(({ edge, conns: row }, r) => {
+    row.forEach((c, i) => {
+      out.push({
+        type: edge === 'top' ? 'devpoint_u' : 'devpoint_d',
+        // Point (its pin in the middle of the 20 px symbol) on the grid: x + PITCH, + 2·PITCH …
+        x: x + (slots[r][i] + 1) * PITCH - G / 2,
+        y: edge === 'top' ? y : y + height - G,
+        rotation: 0,
+        tag,
+        spec: c.designation,
+        plug: c.group || undefined,
+        funcText: c.text || undefined,
+        io: c.io,
+        channel: c.channel,
+        address: starts && c.io && c.channel !== undefined ? plcAddress(c.io, c.channel, starts[c.io]) : undefined,
+      });
+    });
+  });
+  return out;
+}

@@ -1,0 +1,148 @@
+import { useEffect, useState } from 'react';
+import { onUndoKey, redo, undo, useHistory } from '../history';
+import { useStore } from '../store';
+import { saveProjectToFile } from '../persistence/projectFile';
+import { newProject, saveNow, useSaveStatus } from '../persistence/projectSync';
+import { exportProjectToPdf } from '../export/pdfExport';
+import { exportProjectToExcel } from '../export/excelExport';
+import { NumberingDialog } from './NumberingDialog';
+import { ProjectManager } from './ProjectManager';
+import { PowerCableDialog } from './PowerCableDialog';
+import { TitleBlockDialog } from './TitleBlockDialog';
+import { PartLibraryDialog } from './PartLibraryDialog';
+import { useCadUi } from '../cadUi';
+import { downloadText, exportCadDocumentToDxf, exportSchematicPageToDxf, panelSheetToCadDocument, safeFileName } from '../utils/dxfEngine';
+
+/** Current page of the main mode (diagram page or panel layout) as a DXF file. */
+function exportCurrentDxf() {
+  const s = useStore.getState();
+  const p = s.project;
+  if (s.activeTab === 'wiring') {
+    const sheet = p.schematicSheets.find((x) => x.id === s.activeSheetId) ?? p.schematicSheets[0];
+    if (sheet) downloadText(exportSchematicPageToDxf(sheet), `${safeFileName(`${p.name}-${sheet.name}`)}.dxf`);
+  } else {
+    const panel = p.panelSheets.find((x) => x.id === s.activePanelId) ?? p.panelSheets[0];
+    if (panel) downloadText(exportCadDocumentToDxf(panelSheetToCadDocument(panel)), `${safeFileName(`${p.name}-${panel.name}`)}.dxf`);
+  }
+}
+
+function SaveIndicator() {
+  const { saving, savedAt, savedToFolder, error, folderState, fileName } = useSaveStatus();
+  if (error) return <span className="toolbar-error" title={error}>⚠ {error}</span>;
+  if (saving) return <span className="save-status">Đang lưu…</span>;
+  if (!savedAt) return <span className="save-status">Tự động lưu đang bật</span>;
+  const time = new Date(savedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return (
+    <span className="save-status" title={savedToFolder && fileName ? `Trình duyệt + thư mục: ${fileName}` : 'Trong trình duyệt'}>
+      ✓ Đã lưu {time}
+      {savedToFolder ? ' · 📁 thư mục' : ' · trình duyệt'}
+      {folderState === 'prompt' && <span className="save-warn"> (bấm Lưu để cho phép ghi thư mục)</span>}
+    </span>
+  );
+}
+
+export function Toolbar() {
+  const project = useStore((s) => s.project);
+  const [busy, setBusy] = useState(false);
+  const [showNumbering, setShowNumbering] = useState(false);
+  const [showProjects, setShowProjects] = useState(false);
+  const [showCable, setShowCable] = useState(false);
+  const [showTitle, setShowTitle] = useState(false);
+  const [showParts, setShowParts] = useState(false);
+
+  // Ctrl+S: save now (to the browser and the project folder).
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void saveNow(true);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onUndoKey);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onUndoKey);
+    };
+  }, []);
+  const canUndo = useHistory((h) => h.past.length > 0);
+  const canRedo = useHistory((h) => h.future.length > 0);
+  const mode = useCadUi((s) => s.mode);
+  const setMode = useCadUi((s) => s.setMode);
+
+  return (
+    <div className="toolbar">
+      <div className="mode-switch" title="Chế độ làm việc">
+        <button className={mode === 'main' ? 'active' : ''} onClick={() => setMode('main')}>
+          Chế độ chính
+        </button>
+        <button className={mode === 'cad' ? 'active' : ''} onClick={() => setMode('cad')}>
+          CAD 2D &amp; Layout tủ
+        </button>
+      </div>
+      <button title="Danh sách dự án: mở, tạo mới, nhân bản, xóa; chọn thư mục lưu" onClick={() => setShowProjects(true)}>
+        📂 Dự án
+      </button>
+      <input
+        className="project-name"
+        title="Tên dự án (cũng là tên file trong thư mục lưu)"
+        value={project.name}
+        onChange={(e) => useStore.setState({ project: { ...project, name: e.target.value } })}
+      />
+      <button title="Hoàn tác (Ctrl+Z)" disabled={!canUndo} onClick={undo}>
+        ↶ Hoàn tác
+      </button>
+      <button title="Làm lại (Ctrl+Y hoặc Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}>
+        ↷ Làm lại
+      </button>
+      <button title="Dự án hiện tại đã được tự lưu; tạo dự án trống mới" onClick={() => void newProject()}>
+        Mới
+      </button>
+      <button title="Lưu ngay (Ctrl+S)" onClick={() => void saveNow(true)}>
+        Lưu
+      </button>
+      <button title="Tải về một bản .json (để gửi cho người khác hoặc sao lưu riêng)" onClick={() => saveProjectToFile(project)}>
+        Xuất JSON
+      </button>
+      <SaveIndicator />
+      {showProjects && <ProjectManager onClose={() => setShowProjects(false)} />}
+      <span className="toolbar-sep" />
+      <button title="Quy tắc đặt tên thiết bị và số dây (theo trang, cột…)" onClick={() => setShowNumbering(true)}>
+        Quy tắc đánh số
+      </button>
+      {showNumbering && <NumberingDialog onClose={() => setShowNumbering(false)} />}
+      <button title="Tự tính cáp động lực cho động cơ theo át, khởi, biến tần (bảng chọn thiết bị Schneider / Moeller)" onClick={() => setShowCable(true)}>
+        Tính cáp động lực
+      </button>
+      {showCable && <PowerCableDialog onClose={() => setShowCable(false)} />}
+      <button title="Chọn, sửa mẫu khung tên và điền thông tin công ty, người thiết kế…" onClick={() => setShowTitle(true)}>
+        Khung tên
+      </button>
+      {showTitle && <TitleBlockDialog onClose={() => setShowTitle(false)} />}
+      <button title="Thư viện linh kiện hãng: nhập file EPLAN .edz / .xml (Siemens, Schneider…), lưu theo dự án hoặc dùng chung" onClick={() => setShowParts(true)}>
+        Thư viện hãng
+      </button>
+      {showParts && <PartLibraryDialog onClose={() => setShowParts(false)} />}
+      <span className="toolbar-sep" />
+      <button
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await exportProjectToPdf();
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? 'Đang xuất...' : 'Xuất PDF'}
+      </button>
+      <button onClick={() => exportProjectToExcel(project)}>Xuất Excel</button>
+      {mode === 'main' && (
+        <button title="Xuất trang đang mở (sơ đồ hoặc layout tủ) thành file AutoCAD .dxf" onClick={exportCurrentDxf}>
+          Xuất DXF
+        </button>
+      )}
+    </div>
+  );
+}
