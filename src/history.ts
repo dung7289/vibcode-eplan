@@ -79,11 +79,13 @@ export function redo(): void {
   restore(next);
 }
 
-/** Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) outside text fields, which keep their own undo. */
+/** Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) outside text fields (they keep their own undo) and dialogs. */
 export function onUndoKey(e: KeyboardEvent): void {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const t = e.target as HTMLElement | null;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+  // A dialog is open: the drawing behind it must not change unseen.
+  if (document.querySelector('.modal-backdrop')) return;
   const k = e.key.toLowerCase();
   if (k === 'z' && !e.shiftKey) {
     e.preventDefault();

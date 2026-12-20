@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusView } from '../focus';
+import { RailTemplateDialog } from './RailTemplateDialog';
 import { Group, Layer, Line, Rect, Stage, Text } from 'react-konva';
 import type Konva from 'konva';
 import { useStore } from '../store';
@@ -63,6 +65,7 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
   const [drag, setDrag] = useState<GroupDrag | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [showDims, setShowDims] = useState(false);
+  const [showTemplate, setShowTemplate] = useState(false);
   // measure tool: click point 1, point 2, then where the dimension line goes
   const [measure, setMeasure] = useState(false);
   const [mPts, setMPts] = useState<SnapPt[]>([]);
@@ -308,6 +311,8 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
     measure();
     return () => observer.disconnect();
   }, []);
+  // search results / report rows: scroll to the item asked for
+  useFocusView(panel.id, size, PX_PER_MM, 1.5, setView);
 
   useEffect(() => {
     return () => registerStage(`panel:${panel.id}`, null);
@@ -571,6 +576,12 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
         >
           {panel.door ? '⚡ Tự xếp mặt cửa' : '⚡ Tự xếp lên DIN'}
         </button>
+        {!panel.door && (
+          <button title="Tạo nhanh máng điện quanh tấm lắp và giữa các hàng, mỗi hàng một thanh DIN, theo kích thước tủ" onClick={() => setShowTemplate(true)}>
+            ▤ Khung ray &amp; máng
+          </button>
+        )}
+        {showTemplate && <RailTemplateDialog panel={panel} onClose={() => setShowTemplate(false)} onDone={setNote} />}
         <button
           className={showDims ? 'active' : ''}
           title={panel.door ? 'Hiện kích thước lỗ khoét trên cửa: lỗ tròn ghi tâm, lỗ vuông ghi mép' : 'Hiện kích thước máng điện (mép tới mép) và tâm thanh DIN'}

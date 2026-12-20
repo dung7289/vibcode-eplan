@@ -272,12 +272,32 @@ export interface DimRef {
   fy: number;
 }
 
+/** One revision of the drawing set. */
+export interface Revision {
+  id: string;
+  /** Revision mark: "A", "B"… or "00", "01"… */
+  rev: string;
+  date: string;
+  desc: string;
+  by: string;
+}
+
+/** How the accessory materials are estimated. */
+export interface AccessorySettings {
+  /** Average length of one wire inside the panel (m). */
+  wireLenM: number;
+  /** Spare added to wires, cables, lugs and labels (%). */
+  sparePct: number;
+}
+
 export interface BomRow {
   id: string;
   tag: string;
   type: string;
   spec: string;
   qty: number;
+  /** Unit of qty: "cái", or "thanh" for DIN rails and ducts (2 m bars). */
+  unit?: string;
   /** Manufacturer and order number, when the devices are library parts. */
   manufacturer?: string;
   orderNr?: string;
@@ -380,6 +400,8 @@ export interface Project {
   titleBlocks?: TitleBlockTemplate[];
   /** Template of every page that does not choose its own. */
   titleBlockId?: string;
+  /** Revision history, oldest first; the last one fills {REVISION} and {REVISION_DATE}. */
+  revisions?: Revision[];
   /** Values of the title block fields ({COMPANY}, {DESIGNER}…), by field key. */
   titleInfo?: Record<string, string>;
   /** Devices drawn in the wiring diagram appear in the panel layout by themselves (default on). */
@@ -390,6 +412,10 @@ export interface Project {
   partLibrary?: LibraryPart[];
   /** Black box members are stored in SymbolInstance.box (older files: found by position once on load). */
   boxMembers?: boolean;
+  /** Cable lengths typed in the cable list (m), by CableRow.key (its two ends + cable type). */
+  cableLengths?: Record<string, number>;
+  /** Accessory estimate settings (wires inside the panel, lugs, labels, DIN end stops). */
+  accessories?: AccessorySettings;
   /** 2D CAD drawing (cabinet layout, imported DXF/DWG), mm, Y up. */
   cadDocument?: CadDocument;
 }

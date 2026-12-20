@@ -1,16 +1,15 @@
 import { useEffect, useState } from 'react';
 import { onUndoKey, redo, undo, useHistory } from '../history';
 import { useStore } from '../store';
-import { saveProjectToFile } from '../persistence/projectFile';
-import { saveNow, useSaveStatus } from '../persistence/projectSync';
-import { exportProjectToPdf } from '../export/pdfExport';
-import { exportProjectToExcel } from '../export/excelExport';
+import { exportBackup, lastBackup, saveNow, useSaveStatus } from '../persistence/projectSync';
 import { NumberingDialog } from './NumberingDialog';
 import { ProjectManager } from './ProjectManager';
 import { PowerCableDialog } from './PowerCableDialog';
 import { TitleBlockDialog } from './TitleBlockDialog';
 import { NewProjectDialog } from './NewProjectDialog';
 import { PartLibraryDialog } from './PartLibraryDialog';
+import { SearchDialog } from './SearchDialog';
+import { HelpDialog } from './HelpDialog';
 import { findPart } from '../partLibrary';
 import { useCadUi } from '../cadUi';
 import { downloadText, exportCadDocumentToDxf, exportSchematicPageToDxf, panelSheetToCadDocument, safeFileName } from '../utils/dxfEngine';
@@ -30,6 +29,36 @@ function exportCurrentDxf() {
       downloadText(exportCadDocumentToDxf(doc), `${safeFileName(`${p.name}-${panel.name}`)}.dxf`);
     }
   }
+}
+
+const BACKUP_DAYS = 7;
+
+/**
+ * Without a project folder the project lives only in the browser: remind to download a .json
+ * copy now and then (never, or more than a week ago).
+ */
+function BackupReminder() {
+  const project = useStore((s) => s.project);
+  const folderState = useSaveStatus((s) => s.folderState);
+  const persisted = useSaveStatus((s) => s.persisted);
+  useSaveStatus((s) => s.backupTick);
+  const savedAt = useSaveStatus((s) => s.savedAt);
+  if (folderState === 'granted' || !savedAt) return null;
+  const last = lastBackup(project.id);
+  if (last && Date.parse(savedAt) - Date.parse(last) < BACKUP_DAYS * 86400000) return null;
+  const why = [
+    'Dự án chỉ đang lưu trong trình duyệt (chưa có thư mục lưu).',
+    persisted === false ? 'Trình duyệt chưa cam kết giữ dữ liệu: có thể tự xóa khi ổ đĩa đầy hoặc khi xóa dữ liệu duyệt web.' : '',
+    last ? `Lần sao lưu .json gần nhất: ${new Date(last).toLocaleDateString('vi-VN')}.` : 'Dự án này chưa được sao lưu ra file .json lần nào.',
+    'Bấm để tải một bản .json ngay, hoặc chọn thư mục lưu trong "Dự án".',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  return (
+    <button className="backup-reminder" title={why} onClick={() => exportBackup(project)}>
+      ⚠ Nên sao lưu
+    </button>
+  );
 }
 
 function SaveIndicator() {
@@ -56,6 +85,8 @@ export function Toolbar() {
   const [showTitle, setShowTitle] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [showParts, setShowParts] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
 
   // Ctrl+S: save now (to the browser and the project folder).
   useEffect(() => {
@@ -63,6 +94,15 @@ export function Toolbar() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void saveNow(true);
+      }
+      if (e.key === 'F1') {
+        e.preventDefault();
+        if (!document.querySelector('.modal-backdrop')) setShowHelp(true);
+      }
+      // Ctrl+F: find in the whole project (not in the CAD workspace, nor over another dialog)
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && useCadUi.getState().mode === 'main' && !document.querySelector('.modal-backdrop')) {
+        e.preventDefault();
+        setShowSearch(true);
       }
     }
     window.addEventListener('keydown', onKeyDown);
@@ -108,10 +148,17 @@ export function Toolbar() {
       <button title="Lưu ngay (Ctrl+S)" onClick={() => void saveNow(true)}>
         Lưu
       </button>
-      <button title="Tải về một bản .json (để gửi cho người khác hoặc sao lưu riêng)" onClick={() => saveProjectToFile(project)}>
+      <button title="Tải về một bản .json (để gửi cho người khác hoặc sao lưu riêng)" onClick={() => exportBackup(project)}>
         Xuất JSON
       </button>
+      {mode === 'main' && (
+        <button title="Tìm thiết bị, số dây, địa chỉ PLC, mã đặt hàng… trong cả dự án (Ctrl+F)" onClick={() => setShowSearch(true)}>
+          🔍 Tìm
+        </button>
+      )}
+      {showSearch && <SearchDialog onClose={() => setShowSearch(false)} />}
       <SaveIndicator />
+      <BackupReminder />
       {showProjects && <ProjectManager onClose={() => setShowProjects(false)} />}
       <span className="toolbar-sep" />
       <button title="Quy tắc đặt tên thiết bị và số dây (theo trang, cột…)" onClick={() => setShowNumbering(true)}>
@@ -137,6 +184,8 @@ export function Toolbar() {
         onClick={async () => {
           setBusy(true);
           try {
+            // jsPDF and the report pages load only when a PDF is made.
+            const { exportProjectToPdf } = await import('../export/pdfExport');
             await exportProjectToPdf();
           } finally {
             setBusy(false);
@@ -145,7 +194,19 @@ export function Toolbar() {
       >
         {busy ? 'Đang xuất...' : 'Xuất PDF'}
       </button>
-      <button onClick={() => exportProjectToExcel(project)}>Xuất Excel</button>
+      <button
+        onClick={async () => {
+          // SheetJS loads only when a workbook is made.
+          const { exportProjectToExcel } = await import('../export/excelExport');
+          exportProjectToExcel(useStore.getState().project);
+        }}
+      >
+        Xuất Excel
+      </button>
+      <button className="help-btn" title="Phím tắt và hướng dẫn nhanh (F1)" onClick={() => setShowHelp(true)}>
+        ❓ Trợ giúp
+      </button>
+      {showHelp && <HelpDialog onClose={() => setShowHelp(false)} />}
       {mode === 'main' && (
         <button title="Xuất trang đang mở (sơ đồ hoặc layout tủ) thành file AutoCAD .dxf" onClick={exportCurrentDxf}>
           Xuất DXF

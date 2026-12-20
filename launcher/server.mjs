@@ -18,6 +18,7 @@ const MIME = {
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
   '.woff': 'font/woff', '.ttf': 'font/ttf', '.map': 'application/json', '.wasm': 'application/wasm',
+  '.webmanifest': 'application/manifest+json',
 };
 
 function openApp() {
@@ -58,10 +59,11 @@ async function handle(req, res) {
     if (info?.isDirectory()) { file = join(file, 'index.html'); info = await stat(file).catch(() => null); }
     if (!info) { file = join(ROOT, 'index.html'); } // ứng dụng một trang
     const body = await readFile(file);
-    const isHtml = extname(file) === '.html';
+    // Only the hashed build files never change; index.html, sw.js, the manifest and icons may.
+    const hashed = file.startsWith(join(ROOT, 'assets'));
     res.writeHead(200, {
       'Content-Type': MIME[extname(file)] ?? 'application/octet-stream',
-      'Cache-Control': isHtml ? 'no-cache' : 'public, max-age=31536000, immutable',
+      'Cache-Control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
     });
     res.end(body);
   } catch (e) {

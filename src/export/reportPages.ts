@@ -259,7 +259,9 @@ export function renderCover(project: Project, footer: FooterInfo, today: string)
     ['Kiểm tra', info.CHECKER ?? ''],
     ['Phê duyệt', info.APPROVER ?? ''],
   ];
-  const tx = REPORT_W / 2 - 70;
+  // With a revision history the signature table moves left and the history goes on its right.
+  const revisions = (project.revisions ?? []).slice(-6);
+  const tx = revisions.length ? 40 : REPORT_W / 2 - 70;
   let y = 160;
   ctx.lineWidth = 0.3;
   for (const [k, v] of rows) {
@@ -270,6 +272,36 @@ export function renderCover(project: Project, footer: FooterInfo, today: string)
     font(ctx, 3.6);
     text(ctx, v, tx + 48, y + 5, 90);
     y += 10;
+  }
+  if (revisions.length) {
+    const rx = 200;
+    const cols: [string, number][] = [['Lần', 18], ['Ngày', 28], ['Nội dung sửa đổi', 110], ['Người sửa', 44]];
+    let ry = 152;
+    font(ctx, 3.6, true);
+    text(ctx, 'LỊCH SỬ SỬA ĐỔI', rx, ry + 4, 200);
+    ry += 8;
+    let x = rx;
+    for (const [title, w] of cols) {
+      ctx.fillStyle = '#f2f2f2';
+      ctx.fillRect(x, ry, w, 8);
+      ctx.fillStyle = '#000';
+      ctx.strokeRect(x, ry, w, 8);
+      text(ctx, title, x, ry + 4, w, 'center');
+      x += w;
+    }
+    ry += 8;
+    font(ctx, 3.4);
+    // Newest first, as on drawing revision blocks.
+    for (const r of [...revisions].reverse()) {
+      x = rx;
+      [r.rev, r.date, r.desc, r.by].forEach((v, i) => {
+        const w = cols[i][1];
+        ctx.strokeRect(x, ry, w, 10);
+        text(ctx, v, x + 2, ry + 5, w - 4, i < 2 ? 'center' : 'left');
+        x += w;
+      });
+      ry += 10;
+    }
   }
   return canvas.toDataURL('image/png');
 }
@@ -344,7 +376,7 @@ export function cableSection(rows: CableRow[]): TableSection {
       { title: 'Trang', width: 18, align: 'center' },
       { title: 'Dài (m)', width: 20, align: 'center' },
     ],
-    rows: rows.map((r) => [r.tag, r.type, r.from, r.to, String(r.cores), r.wireNumbers.join(', '), r.conductors.join('; '), r.pages.join(', '), '']),
+    rows: rows.map((r) => [r.tag, r.type, r.from, r.to, String(r.cores), r.wireNumbers.join(', '), r.conductors.join('; '), r.pages.join(', '), r.length ? String(r.length).replace('.', ',') : '']),
   };
 }
 

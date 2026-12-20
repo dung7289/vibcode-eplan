@@ -1,32 +1,83 @@
-# React + TypeScript + Vite
+# Vẽ điện: sơ đồ đấu nối và layout tủ điện
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Phần mềm chạy trên trình duyệt để vẽ sơ đồ đấu nối dây và bố trí tủ điện, kiểu EPLAN rút gọn. Nó xuất bộ bản vẽ PDF, bảng Excel và file AutoCAD DXF. Dữ liệu nằm trên máy của bạn (trong trình duyệt và, nếu chọn, trong một thư mục dự án). Không có gì được gửi lên mạng.
 
-Currently, two official plugins are available:
+## Cài đặt trên Windows
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+1. Cài [Node.js](https://nodejs.org) bản LTS.
+2. Chạy **`CAI DAT.bat`**. Lần đầu sẽ mất vài phút để tải thư viện và build.
+3. Mở phần mềm bằng biểu tượng **Vẽ điện** ngoài Desktop hoặc trong Start Menu.
 
-## React Compiler
+Sau khi cập nhật mã nguồn (ví dụ `git pull`), chạy lại `CAI DAT.bat` để build bản mới.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+**Dùng không cần mạng (offline):** sau lần mở đầu tiên, phần mềm được lưu sẵn trong trình duyệt và mở được cả khi mất mạng. Trên Chrome/Edge có thể bấm biểu tượng **Cài đặt ứng dụng** ở thanh địa chỉ để có cửa sổ riêng như phần mềm thường. Chương trình nền (launcher) chỉ còn cần cho việc mở file DWG và lấy phông Arial lần đầu (để xuất PDF vector).
 
-## Expanding the Oxlint configuration
+Cho người phát triển:
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```powershell
+npm install
+npm run dev      # bản phát triển, tự tải lại khi sửa mã
+npm run build    # kiểm tra kiểu và build vào thư mục dist
+npm run lint
+npm test         # kiểm thử tự động: đánh số, tham chiếu chéo, tính cáp, đọc/ghi DXF, vật tư phụ
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Tính năng chính
+
+**Sơ đồ đấu nối**
+- Thư viện ký hiệu IEC: át, contactor, rơ le, động cơ, đèn, nút, cầu đấu, PLC, biến tần…
+- Tự đánh mã thiết bị (-Q1, -K1…) và số dây theo quy tắc riêng: theo trang, theo cột…
+- Tham chiếu chéo cuộn hút và tiếp điểm, điểm ngắt và điện thế, black box, điểm PLC.
+- Trang được xếp thành cây thư mục, có số thứ tự và tên bản vẽ. Mỗi trang chọn được khổ giấy.
+- Tính cáp động lực theo bảng chọn thiết bị (Schneider / Moeller).
+- **Mạch mẫu**: nhóm đầu tiên ở cột ký hiệu có sẵn mạch khởi động trực tiếp, biến tần, chạy/dừng. Chọn một cụm ký hiệu rồi bấm **Lưu mạch mẫu** để dùng lại ở dự án khác; khi chèn, mã thiết bị và số dây tự đánh tiếp. Mạch mẫu xuất/nhập được ra file `.json` để chép sang máy khác.
+- **Dự án mẫu** khi bấm *Mới*: tủ bơm cơ bản (trang Cấp nguồn, Động lực, Điều khiển, PLC, có sẵn mạch và tủ 800×600 với ray DIN, máng) hoặc chỉ chia trang.
+- Thư viện linh kiện hãng: nhập file EPLAN `.edz` / `.xml`, và hình mặt trước thiết bị từ file DXF của hãng.
+
+**Layout tủ điện**
+- Thiết bị trên sơ đồ tự xuất hiện ở khu chờ cạnh tủ.
+- **Khung ray & máng**: tạo nhanh máng điện và thanh DIN theo kích thước tủ.
+- **Tự xếp lên DIN**: xếp thiết bị lên các thanh DIN.
+- Có trang mặt cửa cho đèn, nút nhấn và đồng hồ, kèm bản vẽ khoét lỗ (PDF và DXF cho máy CNC).
+- Có công cụ đo và ghi kích thước. Kích thước bám theo thiết bị khi thiết bị di chuyển.
+
+**Báo cáo**
+- Các bảng dưới bản vẽ: danh sách dây, địa chỉ PLC (I/Q), sơ đồ hàng kẹp, danh sách cáp (có cột chiều dài và tổng theo loại cáp), kiểm tra thiết kế.
+- **Xuất PDF**: bìa, mục lục, sơ đồ, layout, khoét lỗ, hàng kẹp, cáp. Mọi trang có khung tên của công ty. Trang sơ đồ ra dạng vector: phóng to vẫn nét, chữ chọn và tìm được trong PDF (dùng phông Arial của Windows; nếu không lấy được phông thì ra dạng ảnh như cũ).
+- **Vật tư phụ** (dưới trang layout tủ, cạnh BOM): ước tính dây đơn theo mét, cáp theo bảng chiều dài, đầu cos theo tiết diện, ống lồng số dây, nhãn thiết bị/cáp/mica mặt cửa, chặn cuối thanh DIN. Chỉnh được chiều dài dây trung bình và % dự phòng.
+- **Xuất Excel**: thiết bị (BOM), vật tư phụ, **Tiên lượng** theo mẫu công ty (STT, MSCV, diễn giải khối lượng, công thức làm tròn, thành tiền, cộng hạng mục), dây, PLC, hàng kẹp, cáp, tổng hợp cáp, kết quả kiểm tra.
+- **Xuất JSON dự toán**: file khối lượng để đưa vào công cụ lập dự toán (điền đơn giá).
+- **Sửa đổi (revision)**: trong **Khung tên** có bảng lịch sử sửa đổi; lần sửa mới nhất tự vào ô Rev của khung tên, và bìa PDF in bảng lịch sử.
+- **Xuất DXF**: trang đang mở.
+
+**Tiện ích**
+- `Ctrl+F` tìm thiết bị, số dây, địa chỉ PLC hoặc mã đặt hàng trong cả dự án, rồi nhảy tới vị trí đó. Gõ không dấu cũng tìm được.
+- `F1` hoặc nút **❓ Trợ giúp** mở bảng phím tắt và hướng dẫn nhanh.
+- Tự động lưu, hoàn tác 100 bước, và nhắc sao lưu.
+
+## Lưu trữ và sao lưu
+
+- Dự án được **tự động lưu trong trình duyệt** sau mỗi thay đổi.
+- Nên vào **📂 Dự án → chọn thư mục lưu**. Khi đó mỗi lần lưu, dự án được ghi thêm thành file `.json` trong thư mục đó, và bạn sao lưu được bằng OneDrive, Google Drive, USB…
+- Chưa chọn thư mục thì phần mềm hiện nút **⚠ Nên sao lưu** khi đã quá 7 ngày chưa tải bản `.json`.
+- Mở một file `.json` trùng với dự án đang có trong máy: phần mềm hỏi trước, mặc định là **mở thành bản sao**, để không ghi đè nhầm bản mới hơn.
+- Mở cùng một dự án ở hai tab: tab mở sau giữ quyền sửa. Tab cũ ngừng lưu để hai tab không ghi đè lẫn nhau.
+
+## Cấu trúc mã
+
+| Thư mục / tệp | Nội dung |
+|---|---|
+| `src/store.ts` | Trạng thái dự án (zustand) và mọi thao tác sửa |
+| `src/types.ts` | Mô hình dữ liệu: trang, ký hiệu, dây, tủ, thiết bị |
+| `src/components/` | Giao diện: canvas sơ đồ, canvas tủ, bảng, hộp thoại |
+| `src/data/` | Thư viện ký hiệu và thiết bị |
+| `src/reports.ts` | Hàng kẹp, danh sách cáp, kiểm tra thiết kế |
+| `src/export/` | Xuất PDF, Excel, tiên lượng |
+| `src/macros.ts`, `src/projectTemplates.ts` | Mạch mẫu, dự án mẫu |
+| `src/accessories.ts`, `src/revisions.ts` | Vật tư phụ, lịch sử sửa đổi |
+| `pwa/sw.js` | Service worker cho chạy offline (build sinh `dist/sw.js`) |
+| `tests/` | Kiểm thử tự động (vitest) |
+| `src/persistence/` | Lưu trình duyệt (IndexedDB), thư mục dự án, đồng bộ giữa các tab |
+| `launcher/` | Máy chủ nhỏ chạy bản build và chuyển đổi DWG (LibreDWG) |
+
+Công nghệ: React 19, TypeScript, Vite, Konva, zustand, jsPDF, SheetJS.

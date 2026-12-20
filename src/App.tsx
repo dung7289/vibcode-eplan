@@ -10,9 +10,10 @@ import { WireListPanel } from './components/WireListPanel';
 import { BomPanel } from './components/BomPanel';
 import { IoListPanel } from './components/IoListPanel';
 import { CablePanel, CheckPanel, TerminalPanel, useIssues } from './components/ReportPanels';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useCadUi } from './cadUi';
-import { CadWorkspace } from './components/cad/CadWorkspace';
+// The 2D CAD workspace loads when it is first opened.
+const CadWorkspace = lazy(() => import('./components/cad/CadWorkspace').then((m) => ({ default: m.CadWorkspace })));
 import { PageTree } from './components/PageTree';
 
 function SheetTabs() {
@@ -69,7 +70,9 @@ function App() {
     return (
       <div className="app">
         <Toolbar />
-        <CadWorkspace />
+        <Suspense fallback={<div className="lazy-loading">Đang tải CAD 2D…</div>}>
+          <CadWorkspace />
+        </Suspense>
       </div>
     );
   }

@@ -3,6 +3,7 @@ import { SYMBOL_LIBRARY } from '../data/symbolLibrary';
 import type { SymbolDef } from '../types';
 import { SymbolThumb } from './SymbolThumb';
 import { PartPalette } from './PartPalette';
+import { MacroPalette } from './MacroPalette';
 
 const OFFERED = SYMBOL_LIBRARY.filter((s) => !s.hidden);
 const CATEGORIES = Array.from(new Set(OFFERED.map((s) => s.category)));
@@ -43,6 +44,7 @@ export function SymbolPalette() {
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
       />
+      <MacroPalette filter={filter} />
       <PartPalette target="wiring" />
       {CATEGORIES.map((cat) => {
         const items = OFFERED.filter(

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { loadProjectFromFile } from '../persistence/projectFile';
+import type { Project } from '../types';
 import { NewProjectDialog } from './NewProjectDialog';
 import {
   allowFolder,
@@ -12,6 +13,7 @@ import {
   importProject,
   listProjects,
   openProject,
+  storedProjectInfo,
   useSaveStatus,
   type ProjectEntry,
 } from '../persistence/projectSync';
@@ -36,6 +38,8 @@ export function ProjectManager({ onClose }: { onClose: () => void }) {
   const [note, setNote] = useState('');
   const [query, setQuery] = useState('');
   const [showNew, setShowNew] = useState(false);
+  /** A .json file of a project this computer already has: replace it or open as a copy? */
+  const [clash, setClash] = useState<{ project: Project; name: string; updatedAt: string; open: boolean } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -67,7 +71,49 @@ export function ProjectManager({ onClose }: { onClose: () => void }) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    await act(async () => importProject(await loadProjectFromFile(file)), true);
+    setError('');
+    try {
+      const project = await loadProjectFromFile(file);
+      const have = await storedProjectInfo(project.id);
+      if (have) {
+        setClash({ project, name: have.name, updatedAt: have.updatedAt, open: project.id === currentId });
+        return;
+      }
+      await act(() => importProject(project), true);
+    } catch (err) {
+      setError(message(err));
+    }
+  }
+
+  function clashBox() {
+    if (!clash) return null;
+    const fileTime = clash.project.updatedAt ?? '';
+    const older = !!fileTime && fileTime < clash.updatedAt;
+    return (
+      <div className="pm-clash">
+        <div>
+          File này là dự án <b>{clash.name}</b> đã có trong máy{clash.open ? ' (đang mở)' : ''}.
+          <br />
+          Bản trong máy sửa lần cuối: <b>{formatTime(clash.updatedAt)}</b> · bản trong file: <b>{fileTime ? formatTime(fileTime) : 'không rõ'}</b>
+          {older && <div className="pm-clash-warn">⚠ File CŨ hơn bản trong máy: ghi đè sẽ mất các thay đổi mới hơn.</div>}
+        </div>
+        <div className="pm-clash-actions">
+          <button className="primary" onClick={() => act(() => importProject(clash.project, true), true)}>
+            Mở thành bản sao (giữ bản trong máy)
+          </button>
+          <button
+            className={older ? 'danger' : ''}
+            onClick={() => {
+              if (older && !confirm('Ghi đè bản trong máy bằng file cũ hơn? Không hoàn tác được.')) return;
+              void act(() => importProject(clash.project), true);
+            }}
+          >
+            Ghi đè bản trong máy
+          </button>
+          <button onClick={() => setClash(null)}>Hủy</button>
+        </div>
+      </div>
+    );
   }
 
   const shown = (rows ?? []).filter((r) => r.name.toLowerCase().includes(query.trim().toLowerCase()));
@@ -141,6 +187,8 @@ export function ProjectManager({ onClose }: { onClose: () => void }) {
           <span style={{ flex: 1 }} />
           <input className="pm-search" placeholder="Tìm dự án…" value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
+
+        {clashBox()}
 
         <div className="pm-list">
           <table className="data-table">

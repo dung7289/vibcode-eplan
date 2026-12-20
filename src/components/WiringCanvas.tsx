@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusView } from '../focus';
 import { Circle, Group, Layer, Line, Rect, Stage, Text } from 'react-konva';
 import type Konva from 'konva';
 import { useStore } from '../store';
@@ -16,6 +17,8 @@ import { pageValues, sheetTemplate } from '../titleBlock';
 import { boxHit, isTypingTarget, normRect, useCanvasPointer } from './useCanvasPointer';
 import { registerStage } from '../canvasRefs';
 import { importEma } from '../import/emaImport';
+import { SaveMacroDialog } from './MacroPalette';
+import { findMacro } from '../macros';
 import { snapTerminalToWire, stripTagsToHide, terminalsAcross, throughAxis, wireSegments } from '../terminalInsert';
 import type { SchematicSheet, Wire, WireEndpoint } from '../types';
 
@@ -105,6 +108,7 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
   const setSheetPaper = useStore((s) => s.setSheetPaper);
   const allSheetIds = useStore((s) => s.project.schematicSheets.map((sh) => sh.id).join(','));
   const macroInputRef = useRef<HTMLInputElement>(null);
+  const [saveMacro, setSaveMacro] = useState(false);
 
   const projectName = useStore((s) => s.project.name);
   const sheetIndex = useStore((s) => s.project.schematicSheets.findIndex((sh) => sh.id === sheet.id));
@@ -226,6 +230,8 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
     measure();
     return () => observer.disconnect();
   }, []);
+  // search results / report rows: scroll to the item asked for
+  useFocusView(sheet.id, size, 1, 1.2, setView);
 
   const connectedPins = useMemo(() => {
     const set = new Set<string>();
@@ -444,6 +450,14 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
+        const macroId = e.dataTransfer.getData('macro-id');
+        const macro = macroId ? findMacro(macroId) : undefined;
+        if (macro) {
+          // Circuit macro: its top-left at the drop, on the grid.
+          const at = pointer.toLocal(e.clientX, e.clientY);
+          useStore.getState().insertMacro(sheet.id, macro, { x: Math.round(at.x / GRID_SIZE) * GRID_SIZE, y: Math.round(at.y / GRID_SIZE) * GRID_SIZE });
+          return;
+        }
         const partKey = e.dataTransfer.getData('part-key');
         if (partKey) {
           // Manufacturer part: a black box with all its connection points, top-left at the drop.
@@ -488,6 +502,14 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
         >
           Copy trang
         </button>
+        <button
+          title="Lưu các ký hiệu đang chọn (cùng dây nối giữa chúng) thành mạch mẫu, dùng lại ở mọi dự án"
+          disabled={!selectedIds.length}
+          onClick={() => setSaveMacro(true)}
+        >
+          Lưu mạch mẫu
+        </button>
+        {saveMacro && <SaveMacroDialog sheetId={sheet.id} ids={selectedIds} onClose={() => setSaveMacro(false)} />}
         <button
           title="Nhập macro EPLAN (.ema): đặt các thiết bị trong macro vào trang này (tên, số chân, vị trí theo mm)"
           onClick={() => macroInputRef.current?.click()}

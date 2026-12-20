@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { saveProjectToFile } from './projectFile';
 import { v4 as uuid } from 'uuid';
 import { useStore } from '../store';
 import type { Project } from '../types';
@@ -44,6 +45,12 @@ interface SaveStatus {
   /** File of the open project in the folder. */
   fileName: string | null;
   ready: boolean;
+  /** The browser promised to keep this site's data (not wiped when the disk is short of space). */
+  persisted: boolean | null;
+  /** Bumped when a .json backup is downloaded (the reminder reads the time from localStorage). */
+  backupTick: number;
+  /** The open project was opened in another tab: this one stops saving until taken back. */
+  takenOver: boolean;
 }
 
 export const useSaveStatus = create<SaveStatus>(() => ({
@@ -55,6 +62,9 @@ export const useSaveStatus = create<SaveStatus>(() => ({
   folderName: null,
   fileName: null,
   ready: false,
+  persisted: null,
+  backupTick: 0,
+  takenOver: false,
 }));
 
 const LAST_PROJECT = 'lastProjectId';
@@ -68,6 +78,47 @@ let clean: Project | null = null;
 
 function status(patch: Partial<SaveStatus>) {
   useSaveStatus.setState(patch);
+}
+
+// ---- One tab per project ----
+// The tab that opens a project last owns it: the others stop saving (see TabTakenOverlay).
+
+const tabId = uuid();
+const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('ve-dien-tabs') : null;
+
+type TabMessage = { type: 'open' | 'saved'; id: string; tab: string };
+
+function announce(type: TabMessage['type'], id: string | undefined) {
+  if (id) channel?.postMessage({ type, id, tab: tabId } satisfies TabMessage);
+}
+
+channel?.addEventListener('message', (e: MessageEvent<TabMessage>) => {
+  const m = e.data;
+  if (!m || m.tab === tabId || m.id !== useStore.getState().project.id) return;
+  if (m.type === 'open' && !useSaveStatus.getState().takenOver) {
+    // Keep what was waiting to be saved, then step aside.
+    const pending = timer || useStore.getState().project !== clean;
+    void (pending ? saveNow(false) : Promise.resolve()).finally(() => status({ takenOver: true }));
+  } else if (m.type === 'saved' && useStore.getState().project === clean && !timer) {
+    // The other tab saved what it had pending when this one opened the project: show it.
+    void enqueue(async () => {
+      const record = await getStoredProject(m.id);
+      if (record && useStore.getState().project === clean) load((await newestCopy(record)).project, record.fileName ?? null, false);
+    });
+  }
+});
+
+/** "Làm việc ở tab này": open the newest saved copy of the project here and make the other tab stop. */
+export async function takeBackProject(): Promise<void> {
+  const id = useStore.getState().project.id;
+  const record = id ? await getStoredProject(id) : undefined;
+  status({ takenOver: false });
+  if (record) {
+    const { project, fileName } = await newestCopy(record);
+    load(project, fileName);
+  } else {
+    announce('open', id);
+  }
 }
 
 async function refreshFolderState() {
@@ -112,7 +163,7 @@ async function writeToFolder(record: StoredProject, gesture: boolean, renamed: b
 }
 
 async function save(project: Project, gesture: boolean) {
-  if (!project.id) return;
+  if (!project.id || useSaveStatus.getState().takenOver) return;
   status({ saving: true });
   try {
     const before = await getStoredProject(project.id);
@@ -132,6 +183,7 @@ async function save(project: Project, gesture: boolean) {
     }
     await putStoredProject(record);
     await setMeta(LAST_PROJECT, project.id);
+    announce('saved', project.id);
     if (useStore.getState().project === project) clean = project;
     status({ saving: false, savedAt: updatedAt, savedToFolder: toFolder, ...(toFolder ? { error: null } : {}) });
     if (!folder) status({ error: null });
@@ -159,11 +211,12 @@ async function flush() {
   else await queue;
 }
 
-function load(project: Project, fileName: string | null) {
+function load(project: Project, fileName: string | null, claim = true) {
   useStore.getState().loadProject(project);
   clean = useStore.getState().project;
   status({ fileName });
   void setMeta(LAST_PROJECT, clean.id);
+  if (claim) announce('open', clean.id);
 }
 
 /** Newest of the browser copy and the folder file of a project. */
@@ -183,10 +236,44 @@ async function newestCopy(record: StoredProject): Promise<{ project: Project; fi
 
 let started = false;
 
+/** Ask the browser not to wipe the projects kept in it when the disk runs short of space. */
+async function keepStorage() {
+  const storage = navigator.storage;
+  if (!storage?.persisted) return;
+  let ok = await storage.persisted();
+  if (!ok && storage.persist) ok = await storage.persist();
+  status({ persisted: ok });
+}
+
+const BACKUP_KEY = (id: string) => `ve-dien:backup:${id}`;
+
+/** When a .json copy of project `id` was last downloaded (null: never). */
+export function lastBackup(id: string | undefined): string | null {
+  if (!id) return null;
+  try {
+    return localStorage.getItem(BACKUP_KEY(id));
+  } catch {
+    return null;
+  }
+}
+
+/** "Xuất JSON": download a copy of the open project and remember when (for the backup reminder). */
+export function exportBackup(project: Project): void {
+  saveProjectToFile(project);
+  if (!project.id) return;
+  try {
+    localStorage.setItem(BACKUP_KEY(project.id), new Date().toISOString());
+  } catch {
+    // private mode: the reminder just keeps showing
+  }
+  status({ backupTick: useSaveStatus.getState().backupTick + 1 });
+}
+
 /** Open the last project and start saving changes automatically. Call once at start-up. */
 export async function initProjectSync() {
   if (started) return;
   started = true;
+  void keepStorage().catch(() => status({ persisted: false }));
   try {
     await refreshFolderState();
     const lastId = await getMeta<string>(LAST_PROJECT);
@@ -203,7 +290,7 @@ export async function initProjectSync() {
   status({ ready: true });
 
   useStore.subscribe((state, prev) => {
-    if (state.project === prev.project || state.project === clean) return;
+    if (state.project === prev.project || state.project === clean || useSaveStatus.getState().takenOver) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
@@ -307,15 +394,29 @@ export async function newProject(init?: Partial<Pick<Project, 'name' | 'titleInf
     const clean = Object.fromEntries(Object.entries(init).filter(([, v]) => v !== undefined));
     useStore.setState((s) => ({ project: { ...s.project, ...clean } }));
   }
-  status({ fileName: null });
+  status({ fileName: null, takenOver: false });
   await saveNow(false);
 }
 
-/** Open a project from a .json file chosen with "Mở file JSON" (e.g. sent by a colleague). */
-export async function importProject(project: Project): Promise<void> {
+/** The copy of project `id` already kept on this computer, if any (to ask before a file replaces it). */
+export async function storedProjectInfo(id: string | undefined): Promise<{ name: string; updatedAt: string; fileName?: string } | null> {
+  if (!id) return null;
+  const r = await getStoredProject(id);
+  return r ? { name: r.name, updatedAt: r.updatedAt, fileName: r.fileName } : null;
+}
+
+/**
+ * Open a project from a .json file chosen with "Mở file JSON" (e.g. sent by a colleague).
+ * `asCopy`: the file becomes a new project beside the one with the same id on this computer,
+ * instead of replacing it (an old backup must not silently overwrite newer work).
+ */
+export async function importProject(project: Project, asCopy = false): Promise<void> {
   await flush();
+  if (asCopy) project = { ...project, id: uuid(), name: `${project.name} (bản sao)` };
   useStore.getState().loadProject(project);
   const p = useStore.getState().project;
+  status({ takenOver: false });
+  announce('open', p.id);
   const existing = await getStoredProject(p.id!);
   status({ fileName: existing?.fileName ?? null });
   await saveNow(false);

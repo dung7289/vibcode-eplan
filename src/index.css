@@ -650,6 +650,14 @@ button.primary {
   white-space: nowrap;
 }
 
+.backup-reminder {
+  font-size: 12px;
+  padding: 3px 8px;
+  color: #92400e;
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+
 .save-warn {
   color: #b45309;
 }
@@ -704,6 +712,28 @@ button.primary {
 
 .pm-folder > span {
   flex: 1 1 260px;
+}
+
+.pm-clash {
+  margin-top: 10px;
+  font-size: 13px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.pm-clash-warn {
+  color: #b91c1c;
+  font-weight: 600;
+  margin-top: 4px;
+}
+
+.pm-clash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .pm-actions {
@@ -1576,3 +1606,276 @@ td.issue-info,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---- Crash screen & second tab ---- */
+.crash-screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+  padding: 24px;
+}
+
+.crash-box {
+  width: min(680px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  background: var(--panel-bg);
+  border: 1px solid #fca5a5;
+  border-radius: 8px;
+  padding: 20px 24px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.15);
+}
+
+.crash-box h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  color: #b91c1c;
+}
+
+.crash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.crash-box pre {
+  font-size: 11px;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--bg);
+  padding: 8px;
+  border-radius: 4px;
+}
+
+.modal-backdrop.tab-taken {
+  z-index: 100;
+}
+
+/* cable list: length column and totals per type */
+.data-table input.length-input {
+  width: 64px;
+  text-align: right;
+}
+.data-table.cable-totals {
+  width: auto;
+  margin-top: 8px;
+}
+.warn-text {
+  color: #b45309;
+}
+
+/* project-wide search (Ctrl+F) */
+.modal.search-dialog {
+  width: min(900px, 94vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: flex-start;
+  margin-top: 8vh;
+}
+.search-input {
+  font-size: 15px;
+  padding: 8px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+}
+.search-filters {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.search-filters button.active {
+  background: var(--accent);
+  color: #fff;
+}
+.search-filters .muted {
+  margin-left: auto;
+}
+.search-list {
+  overflow: auto;
+  min-height: 120px;
+}
+.search-hit {
+  display: grid;
+  grid-template-columns: 22px 110px 150px 1fr auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 6px;
+  cursor: pointer;
+  border-radius: 3px;
+  font-size: 13px;
+}
+.search-hit.active {
+  background: #dbeafe;
+}
+.search-hit > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-what,
+.search-place {
+  color: #555;
+}
+.search-detail {
+  color: #333;
+}
+
+/* rail & duct template dialog */
+.modal.rt-dialog {
+  width: min(640px, 94vw);
+}
+.rt-body {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+.rt-fields {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rt-field {
+  display: grid;
+  grid-template-columns: 130px 80px auto;
+  gap: 6px;
+  align-items: center;
+}
+.rt-field input {
+  width: 80px;
+}
+.rt-check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.rt-summary {
+  margin-top: 6px;
+  padding: 6px 8px;
+  background: var(--bg);
+  border-radius: 4px;
+  font-size: 13px;
+}
+.rt-warn {
+  color: #b45309;
+  font-size: 12px;
+  margin: 0;
+}
+.rt-preview {
+  flex: none;
+}
+
+/* help (F1) */
+.modal.help-dialog {
+  width: min(760px, 94vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.help-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.help-head h2 {
+  margin: 0;
+}
+.help-body {
+  overflow: auto;
+  padding-right: 6px;
+}
+.help-body h3 {
+  margin: 12px 0 4px;
+  font-size: 14px;
+}
+.help-body ol {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.help-keys {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+.help-keys td {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.help-keys td:first-child {
+  width: 46%;
+  white-space: nowrap;
+}
+kbd {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid #cbd5e1;
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: #f8fafc;
+  font: 12px/1.6 Consolas, monospace;
+}
+
+/* ---- circuit macros (mạch mẫu) ---- */
+.macro-title { cursor: pointer; user-select: none; }
+.macro-item { display: flex; align-items: center; gap: 4px; }
+.macro-item .macro-name { flex: 1; min-width: 0; }
+.macro-btn { padding: 1px 6px; font-size: 11px; flex: none; }
+.macro-sub { font-size: 11px; color: #6b7280; margin: 6px 0 2px; }
+.macro-actions { display: flex; gap: 6px; margin-top: 6px; }
+.macro-actions button { font-size: 11px; padding: 2px 8px; }
+.macro-dialog { width: 440px; display: flex; flex-direction: column; gap: 10px; }
+.macro-dialog label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+
+/* Accessory estimate under the BOM */
+.bom-extra-title {
+  margin-top: 18px;
+}
+.bom-extra-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  margin: 4px 0 8px;
+  font-size: 13px;
+}
+.bom-extra-settings label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.bom-extra-settings input {
+  width: 70px;
+}
+.bom-extra-hint {
+  font-size: 12px;
+  color: #666;
+  margin: 6px 0 0;
+}
+
+/* Revision history in the title block dialog */
+.rev-table input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.rev-table .rev-mark {
+  width: 48px;
+}
+.rev-table .rev-date {
+  width: 96px;
+}
+.rev-table .rev-by {
+  width: 120px;
+}
+.lazy-loading { padding: 24px; color: #666; }

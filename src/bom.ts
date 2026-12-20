@@ -53,6 +53,7 @@ export function computeBom(project: Project): BomRow[] {
     type: g.type,
     spec: g.rack ? [g.spec, `tổng dài ${g.lengthMm} mm (${g.qty} đoạn), SL tính theo thanh 2 m`].filter(Boolean).join(', ') : g.spec,
     qty: g.rack ? Math.ceil(g.lengthMm / 2000) : g.qty,
+    unit: g.rack ? 'thanh' : 'cái',
     manufacturer: g.manufacturer,
     orderNr: g.orderNr,
   }));

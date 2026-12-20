@@ -2,6 +2,7 @@
 // Dùng ODA File Converter (nếu đã cài) hoặc LibreDWG (giải nén ở tools/libredwg hoặc có trong PATH).
 //   GET  /api/cad/status              → { available, tool, message }
 //   POST /api/cad/convert?to=dxf|dwg  (body: file) → file đã chuyển
+//   GET  /api/font/arial.ttf          → phông Arial của Windows, để nhúng vào PDF dạng vector
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -105,8 +106,29 @@ function json(res, code, body) {
 }
 
 /** Xử lý /api/cad/*; trả về true nếu đã xử lý yêu cầu này. */
+/** Arial files the PDF export may embed (Vietnamese text as real text, not pictures). */
+const FONTS = new Set(['arial.ttf', 'arialbd.ttf', 'ariali.ttf', 'arialbi.ttf']);
+
+function serveFont(res, name) {
+  const dir = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Fonts');
+  readFile(path.join(dir, name))
+    .then((buf) => {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'font/ttf');
+      res.setHeader('Cache-Control', 'max-age=86400');
+      res.end(buf);
+    })
+    .catch(() => json(res, 404, { error: 'Không có phông ' + name }));
+}
+
 export function handleCadApi(req, res) {
   const url = new URL(req.url ?? '/', 'http://x');
+  if (url.pathname.startsWith('/api/font/')) {
+    const name = url.pathname.slice('/api/font/'.length).toLowerCase();
+    if (!FONTS.has(name) || req.method !== 'GET') return json(res, 404, { error: 'Không có phông này' }), true;
+    serveFont(res, name);
+    return true;
+  }
   if (url.pathname === '/api/cad/status') {
     const tool = findTool();
     json(

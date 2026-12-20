@@ -152,6 +152,8 @@ export function terminalDiagram(project: Project): TerminalStrip[] {
 export interface CableRow {
   /** Cable designation, numbered -W1, -W2 … in reading order. */
   tag: string;
+  /** Stable id of the cable (its two ends + type): keeps its typed length when cables are renumbered. */
+  key: string;
   type: string;
   from: string;
   to: string;
@@ -163,6 +165,8 @@ export interface CableRow {
   pages: string[];
   sheetId: string;
   wireId: string;
+  /** Length typed by the user (m). */
+  length?: number;
 }
 
 /** A multi-core cable ("4x2.5mm2", "3x6+1x4mm2", "CVV 2x1.5"), not a single wire ("1x1mm2"). */
@@ -173,7 +177,7 @@ export function isMultiCore(cable: string): boolean {
 }
 
 export function cableList(project: Project): CableRow[] {
-  const cables = new Map<string, Omit<CableRow, 'tag'>>();
+  const cables = new Map<string, Omit<CableRow, 'tag' | 'key'>>();
   project.schematicSheets.forEach((sheet, si) => {
     for (const r of connectionRows(sheet.symbols, sheet.wires)) {
       const type = r.wire.cableType.trim();
@@ -194,7 +198,22 @@ export function cableList(project: Project): CableRow[] {
       cables.set(key, c);
     }
   });
-  return [...cables.values()].map((c, i) => ({ tag: `-W${i + 1}`, ...c }));
+  const lengths = project.cableLengths ?? {};
+  return [...cables.entries()].map(([key, c], i) => ({ tag: `-W${i + 1}`, key, ...c, length: lengths[key] }));
+}
+
+/** Total length per cable type (m), for ordering: only cables whose length is typed. */
+export function cableTotals(rows: CableRow[]): { type: string; count: number; length: number; missing: number }[] {
+  const by = new Map<string, { type: string; count: number; length: number; missing: number }>();
+  for (const r of rows) {
+    const k = r.type.toUpperCase().replace(/\s+/g, '');
+    const t = by.get(k) ?? { type: r.type, count: 0, length: 0, missing: 0 };
+    t.count += 1;
+    if (r.length) t.length += r.length;
+    else t.missing += 1;
+    by.set(k, t);
+  }
+  return [...by.values()].sort((a, b) => a.type.localeCompare(b.type, 'vi', { numeric: true }));
 }
 
 // ---------------------------------------------------------------- design check

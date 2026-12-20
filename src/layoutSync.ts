@@ -297,21 +297,35 @@ export function newDoorOf(plate: PanelSheet): PanelSheet {
 /** Free spots in the staging area right of `target` for parts of these sizes, row by row, left to right. */
 export function stagingSpots(target: PanelSheet, sizes: { w: number; h: number }[]): { x: number; y: number; w: number; h: number }[] {
   const x0 = target.widthMm + STAGING_GAP;
-  // Boxes already taken in the staging area (labels under each part need ~35 mm).
+  const Y0 = 40;
+  const GX = 25; // gap beside a part
+  const GY = 45; // gap under a part (its labels need ~35 mm)
+  // Boxes already taken in the staging area.
   const taken = target.devices
     .filter((d) => DEVICE_BY_TYPE[d.type])
     .map((d) => deviceBox(d, DEVICE_BY_TYPE[d.type]))
     .filter((b) => b.x2 > target.widthMm);
-  const free = (x: number, y: number, w: number, h: number) =>
-    taken.every((b) => x + w + 25 <= b.x1 || b.x2 + 25 <= x || y + h + 45 <= b.y1 || b.y2 + 45 <= y);
+  // Spots on a 10 mm grid from the staging area's top-left corner.
+  const snapX = (x: number) => x0 + Math.max(0, Math.ceil((x - x0) / 10 - 1e-9) * 10);
+  const snapY = (y: number) => Y0 + Math.max(0, Math.ceil((y - Y0) / 10 - 1e-9) * 10);
   return sizes.map(({ w, h }) => {
-    let x = x0;
-    let y = 40;
-    search: for (y = 40; ; y += 10) {
-      for (x = x0; x + w <= x0 + Math.max(STAGING_WIDTH, w); x += 10) {
-        if (free(x, y, w, h)) break search;
+    const xMax = x0 + Math.max(STAGING_WIDTH, w) - w;
+    // The highest free spot sits at the top, or just under a part; the leftmost one in that
+    // row at the left edge, or just right of a part. Trying only those (not every 10 mm)
+    // keeps this fast with hundreds of parts waiting.
+    const ys = [...new Set([Y0, ...taken.map((b) => snapY(b.y2 + GY))])].sort((a, b) => a - b);
+    let spot: { x: number; y: number } | null = null;
+    for (const y of ys) {
+      const row = taken.filter((b) => !(y + h + GY <= b.y1 || b.y2 + GY <= y));
+      const xs = [...new Set([x0, ...row.map((b) => snapX(b.x2 + GX))])].filter((x) => x <= xMax).sort((a, b) => a - b);
+      const x = xs.find((x) => row.every((b) => x + w + GX <= b.x1 || b.x2 + GX <= x));
+      if (x !== undefined) {
+        spot = { x, y };
+        break;
       }
     }
+    // (always found: below every part there is room)
+    const { x, y } = spot ?? { x: x0, y: Y0 };
     taken.push({ x1: x, y1: y, x2: x + w, y2: y + h });
     return { x, y, w, h };
   });

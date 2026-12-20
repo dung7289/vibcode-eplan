@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { v4 as uuid } from 'uuid';
 import type {
+  AccessorySettings,
   ActiveTab,
   DeviceInstance,
   DimRef,
@@ -23,6 +24,8 @@ import { applyAutoConnect, pairKey, placedPins, symbolBox } from './autoConnect'
 import { applyPotentialNumbers, fillConnectionNumbers, wireNets } from './connections';
 import { DEFAULT_CABLE, applyPowerCables } from './powerCable';
 import type { TerminalPlacement } from './terminalInsert';
+import type { CircuitMacro } from './macros';
+import { accessorySettings } from './accessories';
 import { isStaged, moveToMount, syncLayout } from './layoutSync';
 import { deviceMount, mountOf } from './panelArrange';
 import { nextStarts, plcAddress, type PlcStarts } from './plcAddress';
@@ -126,8 +129,11 @@ interface Store {
   setPowerCable: (settings: PowerCableSettings) => void;
   /** Let power cable sizing fill again the cables typed by hand. */
   clearManualCables: () => void;
+  /** Length of one cable of the cable list (m); undefined clears it. */
+  setCableLength: (key: string, meters: number | undefined) => void;
+  setAccessories: (patch: Partial<AccessorySettings>) => void;
   /** Title block templates of the project, the default one, and the field values. */
-  setTitleBlock: (patch: Partial<Pick<Project, 'titleBlocks' | 'titleBlockId' | 'titleInfo'>>) => void;
+  setTitleBlock: (patch: Partial<Pick<Project, 'titleBlocks' | 'titleBlockId' | 'titleInfo' | 'revisions'>>) => void;
   /** Title block template of one page (undefined = the project's). */
   setSheetTitleBlock: (sheetId: string, templateId: string | undefined) => void;
   /** Paper size of some pages. */
@@ -169,6 +175,11 @@ interface Store {
   paste: (at: { x: number; y: number } | null) => void;
   /** Copy + paste the selection next to itself, leaving the clipboard alone. */
   duplicateSelection: () => void;
+  /**
+   * Put a saved circuit (user or built-in macro) on page `sheetId`, its top-left at `at`
+   * (default: the top-left of the drawing area); parts it uses join the project library.
+   */
+  insertMacro: (sheetId: string, macro: CircuitMacro, at?: { x: number; y: number }) => void;
 
   loadProject: (project: Project) => void;
   resetProject: () => void;
@@ -346,8 +357,13 @@ function clipboardFromSelection(s: Store): Clipboard | null {
 
 /** Paste `clip` into the active page of the active tab. */
 function pasteClipboard(s: Store, clip: Clipboard, at: { x: number; y: number } | null): Partial<Store> {
-  if (s.activeTab === 'wiring' && clip.kind === 'symbols') {
-    const sheetId = activeSheetId(s);
+  if (s.activeTab === 'wiring' && clip.kind === 'symbols') return pasteSymbols(s, activeSheetId(s), clip, at);
+  return pasteDevices(s, clip, at);
+}
+
+/** Put copied symbols (and the wires between them) on page `sheetId`; tags and wire numbers made anew. */
+function pasteSymbols(s: Store, sheetId: string, clip: Extract<Clipboard, { kind: 'symbols' }>, at: { x: number; y: number } | null): Partial<Store> {
+  {
     const minX = Math.min(...clip.symbols.map((sym) => sym.x));
     const minY = Math.min(...clip.symbols.map((sym) => sym.y));
     // Move in whole grid steps so pins stay on the grid.
@@ -371,6 +387,9 @@ function pasteClipboard(s: Store, clip: Clipboard, at: { x: number; y: number } 
       pendingWire: null,
     };
   }
+}
+
+function pasteDevices(s: Store, clip: Clipboard, at: { x: number; y: number } | null): Partial<Store> {
   if (s.activeTab === 'panel' && clip.kind === 'devices') {
     const panelId = activePanelId(s);
     const minX = Math.min(...clip.devices.map((d) => d.xMm));
@@ -767,6 +786,17 @@ export const useStore = create<Store>((set) => ({
       },
     })),
 
+  setCableLength: (key, meters) =>
+    set((s) => {
+      const lengths = { ...s.project.cableLengths };
+      if (meters && meters > 0) lengths[key] = meters;
+      else delete lengths[key];
+      return { project: { ...s.project, cableLengths: lengths } };
+    }),
+
+  setAccessories: (patch) =>
+    set((s) => ({ project: { ...s.project, accessories: { ...accessorySettings(s.project), ...patch } } })),
+
   clearManualCables: () =>
     set((s) => ({
       project: {
@@ -939,6 +969,17 @@ export const useStore = create<Store>((set) => ({
     }),
 
   paste: (at) => set((s) => (s.clipboard ? pasteClipboard(s, s.clipboard, at) : {})),
+
+  insertMacro: (sheetId, macro, at) =>
+    set((s) => {
+      if (!macro.symbols.length || !s.project.schematicSheets.some((sh) => sh.id === sheetId)) return {};
+      const have = new Set((s.project.partLibrary ?? []).map((p) => p.key));
+      const extra = (macro.parts ?? []).filter((p) => !have.has(p.key));
+      const base: Store = extra.length ? { ...s, project: { ...s.project, partLibrary: [...(s.project.partLibrary ?? []), ...extra] } } : s;
+      const clip: Clipboard = { kind: 'symbols', sourceId: `macro:${macro.id}`, symbols: macro.symbols, wires: macro.wires, blocked: macro.blocked ?? [] };
+      const out = pasteSymbols(base, sheetId, clip, at ?? { x: 120, y: 120 });
+      return { ...out, activeTab: 'wiring', activeSheetId: sheetId };
+    }),
 
   duplicateSelection: () =>
     set((s) => {

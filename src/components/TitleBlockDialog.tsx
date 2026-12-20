@@ -22,7 +22,9 @@ import {
   templateFields,
   titleValues,
 } from '../titleBlock';
-import type { TitleBlockCell, TitleBlockTemplate } from '../types';
+import type { Revision, TitleBlockCell, TitleBlockTemplate } from '../types';
+import { v4 as uuid } from 'uuid';
+import { nextRevMark, withRevisions } from '../revisions';
 
 const SNAP = 1;
 
@@ -269,6 +271,73 @@ export function LogoField({ value, onChange }: { value: string | undefined; onCh
   );
 }
 
+/** Revision history: the newest (last) row fills {REVISION} / {REVISION_DATE} of the title block. */
+function RevisionTable({ today }: { today: string }) {
+  const project = useStore((s) => s.project);
+  const setTitleBlock = useStore((s) => s.setTitleBlock);
+  const list = project.revisions ?? [];
+  const save = (next: Revision[]) => setTitleBlock(withRevisions(project, next));
+  const change = (id: string, patch: Partial<Revision>) => save(list.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  const add = () => {
+    const last = list[list.length - 1];
+    const rev = nextRevMark(last?.rev ?? (list.length ? undefined : project.titleInfo?.REVISION || undefined));
+    save([...list, { id: uuid(), rev, date: today, desc: list.length ? '' : 'Phát hành lần đầu', by: project.titleInfo?.DESIGNER ?? '' }]);
+  };
+  return (
+    <fieldset className="numbering-field">
+      <legend>Lịch sử sửa đổi (revision)</legend>
+      <table className="data-table rev-table">
+        <thead>
+          <tr>
+            <th>Lần</th>
+            <th>Ngày</th>
+            <th>Nội dung sửa đổi</th>
+            <th>Người sửa</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((r) => (
+            <tr key={r.id}>
+              <td>
+                <input className="rev-mark" value={r.rev} onChange={(e) => change(r.id, { rev: e.target.value })} />
+              </td>
+              <td>
+                <input className="rev-date" value={r.date} onChange={(e) => change(r.id, { date: e.target.value })} />
+              </td>
+              <td>
+                <input className="rev-desc" value={r.desc} onChange={(e) => change(r.id, { desc: e.target.value })} />
+              </td>
+              <td>
+                <input className="rev-by" value={r.by} onChange={(e) => change(r.id, { by: e.target.value })} />
+              </td>
+              <td>
+                <button title="Xoá lần sửa đổi này" onClick={() => save(list.filter((x) => x.id !== r.id))}>
+                  ✕
+                </button>
+              </td>
+            </tr>
+          ))}
+          {list.length === 0 && (
+            <tr>
+              <td colSpan={5} className="empty-row">
+                Chưa có lần sửa đổi nào.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+      <div className="tb-row">
+        <button onClick={add}>+ Thêm lần sửa đổi</button>
+      </div>
+      <p className="tb-hint">
+        Lần sửa đổi cuối cùng tự điền vào ô "Lần sửa đổi" và "Ngày sửa đổi" của khung tên. Cả bảng được in trên trang bìa
+        của bộ PDF.
+      </p>
+    </fieldset>
+  );
+}
+
 export function TitleBlockDialog({ onClose }: { onClose: () => void }) {
   const project = useStore((s) => s.project);
   const activeSheetId = useStore((s) => s.activeSheetId);
@@ -423,6 +492,8 @@ export function TitleBlockDialog({ onClose }: { onClose: () => void }) {
           </div>
           <p className="tb-hint">Tên trang, số trang, tổng số trang được điền tự động.</p>
         </fieldset>
+
+        <RevisionTable today={today} />
 
         <fieldset className="numbering-field">
           <legend>Sửa mẫu</legend>

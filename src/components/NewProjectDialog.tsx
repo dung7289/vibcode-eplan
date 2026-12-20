@@ -3,6 +3,7 @@ import { newProject } from '../persistence/projectSync';
 import { BUILTIN_TEMPLATES, LOGO_FIELD, NEW_PROJECT_TEMPLATE_ID, TB_W, loadLibrary, pageValues } from '../titleBlock';
 import type { TitleBlockTemplate } from '../types';
 import { LogoField, TitleBlockPreview } from './TitleBlockDialog';
+import { PROJECT_TEMPLATES, applyProjectTemplate } from '../projectTemplates';
 
 // "Dự án mới": the project's name and the title block information (company, logo,
 // customer, people who sign) asked once, before the empty project is made. The company
@@ -61,6 +62,7 @@ export function NewProjectDialog({ onClose, onDone }: { onClose: () => void; onD
     templates.some((t) => t.id === defaults.templateId) ? defaults.templateId : NEW_PROJECT_TEMPLATE_ID,
   );
   const [busy, setBusy] = useState(false);
+  const [structure, setStructure] = useState('empty');
   const tpl = templates.find((t) => t.id === templateId) ?? templates[0];
   const today = useMemo(() => new Date().toLocaleDateString('vi-VN'), []);
   const values = pageValues(info, name, 'Trang 1', 0, 1, today);
@@ -77,6 +79,7 @@ export function NewProjectDialog({ onClose, onDone }: { onClose: () => void; onD
     const own = BUILTIN_TEMPLATES.some((b) => b.id === tpl.id) ? undefined : [tpl];
     try {
       await newProject({ name: name.trim() || 'Dự án mới', titleInfo, titleBlockId: tpl.id, titleBlocks: own });
+      applyProjectTemplate(structure);
       saveDefaults({ info: Object.fromEntries(REMEMBERED.filter((k) => titleInfo[k]).map((k) => [k, titleInfo[k]])), templateId: tpl.id });
       onDone?.();
       onClose();
@@ -102,6 +105,16 @@ export function NewProjectDialog({ onClose, onDone }: { onClose: () => void; onD
             </label>
           ))}
           <LogoField value={info[LOGO_FIELD]} onChange={(v) => set(LOGO_FIELD, v)} />
+          <label title={PROJECT_TEMPLATES.find((t) => t.id === structure)?.note}>
+            Dự án mẫu
+            <select value={structure} onChange={(e) => setStructure(e.target.value)}>
+              {PROJECT_TEMPLATES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
           <label>
             Mẫu khung tên
             <select value={tpl.id} onChange={(e) => setTemplateId(e.target.value)}>

@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useStore } from '../store';
-import { cableList, checkProject, LEVEL_LABEL, terminalDiagram, type Issue, type IssueLevel } from '../reports';
+import { useFocus } from '../focus';
+import { symbolCentre } from './SearchDialog';
+import { DEVICE_BY_TYPE, deviceBox } from '../data/deviceLibrary';
+import { cableList, cableTotals, checkProject, LEVEL_LABEL, terminalDiagram, type Issue, type IssueLevel } from '../reports';
 
 /** Jump to a symbol / wire of a schematic page (or a panel) from a report row. */
 function useJump() {
@@ -12,7 +15,15 @@ function useJump() {
     if (t.panelId) {
       setActiveTab('panel');
       setActivePanel(t.panelId);
-      if (t.deviceId) select({ kind: 'device', id: t.deviceId });
+      if (t.deviceId) {
+        select({ kind: 'device', id: t.deviceId });
+        const d = useStore.getState().project.panelSheets.find((p) => p.id === t.panelId)?.devices.find((x) => x.id === t.deviceId);
+        const def = d && DEVICE_BY_TYPE[d.type];
+        if (d && def) {
+          const b = deviceBox(d, def);
+          useFocus.getState().focus({ page: t.panelId, x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
+        }
+      }
       return;
     }
     if (!t.sheetId) return;
@@ -20,6 +31,11 @@ function useJump() {
     setActiveSheet(t.sheetId);
     if (t.symbolId) select({ kind: 'symbol', id: t.symbolId });
     else if (t.wireId) select({ kind: 'wire', id: t.wireId });
+    // scroll the page to it: the symbol, or the first end of the wire
+    const sheet = useStore.getState().project.schematicSheets.find((s) => s.id === t.sheetId);
+    const symId = t.symbolId ?? sheet?.wires.find((w) => w.id === t.wireId)?.from.symbolId;
+    const sym = sheet?.symbols.find((s) => s.id === symId);
+    if (sheet && sym) useFocus.getState().focus({ page: sheet.id, ...symbolCentre(sym) });
   };
 }
 
@@ -96,8 +112,10 @@ export function TerminalPanel() {
 /** Cable list: every multi-core cable (field cables), grouped by its two ends. */
 export function CablePanel() {
   const project = useStore((s) => s.project);
+  const setCableLength = useStore((s) => s.setCableLength);
   const jump = useJump();
   const rows = useMemo(() => cableList(project), [project]);
+  const totals = useMemo(() => cableTotals(rows), [rows]);
   return (
     <div className="data-table-wrap">
       <h3>Danh sách cáp (cable list) · {rows.length} cáp</h3>
@@ -112,11 +130,12 @@ export function CablePanel() {
             <th>Số dây</th>
             <th>Lõi đấu</th>
             <th>Trang</th>
+            <th title="Chiều dài đo tại hiện trường hoặc ước tính, mét. Được lưu theo hai đầu cáp + loại cáp.">Dài (m)</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.tag} onClick={() => jump(r)}>
+            <tr key={r.key} onClick={() => jump(r)}>
               <td>
                 <b>{r.tag}</b>
               </td>
@@ -127,18 +146,74 @@ export function CablePanel() {
               <td>{r.wireNumbers.join(', ')}</td>
               <td className="small">{r.conductors.join('; ')}</td>
               <td>{r.pages.join(', ')}</td>
+              <td onClick={(e) => e.stopPropagation()}>
+                <LengthInput value={r.length} onChange={(m) => setCableLength(r.key, m)} />
+              </td>
             </tr>
           ))}
           {rows.length === 0 && (
             <tr>
-              <td colSpan={8} className="empty-row">
+              <td colSpan={9} className="empty-row">
                 Chưa có cáp nhiều lõi. Cáp là các dây có "Loại cáp" nhiều lõi (vd. 4x2.5mm2, 3x6+1x4mm2): đặt trong danh sách dây hoặc dùng "Tính cáp động lực".
               </td>
             </tr>
           )}
         </tbody>
       </table>
+      {totals.length > 0 && (
+        <table className="data-table cable-totals">
+          <thead>
+            <tr>
+              <th>Loại cáp</th>
+              <th>Số sợi</th>
+              <th>Tổng dài (m)</th>
+              <th>Chưa nhập dài</th>
+            </tr>
+          </thead>
+          <tbody>
+            {totals.map((t) => (
+              <tr key={t.type}>
+                <td>
+                  <b>{t.type}</b>
+                </td>
+                <td>{t.count}</td>
+                <td>{fmtM(t.length)}</td>
+                <td className={t.missing ? 'warn-text' : 'muted'}>{t.missing ? `${t.missing} sợi` : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
+  );
+}
+
+/** Metres with a decimal comma. */
+export const fmtM = (m: number) => (Math.round(m * 10) / 10).toLocaleString('vi-VN');
+
+/** Number box saved on blur / Enter (so typing "1," does not get rewritten mid-way). */
+function LengthInput({ value, onChange }: { value: number | undefined; onChange: (m: number | undefined) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const shown = text ?? (value ? String(value).replace('.', ',') : '');
+  const commit = () => {
+    if (text === null) return;
+    const n = Number(text.replace(',', '.').trim());
+    onChange(Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : undefined);
+    setText(null);
+  };
+  return (
+    <input
+      className="length-input"
+      inputMode="decimal"
+      placeholder="—"
+      value={shown}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        if (e.key === 'Escape') setText(null);
+      }}
+    />
   );
 }
 

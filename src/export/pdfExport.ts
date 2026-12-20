@@ -72,6 +72,98 @@ function snapshotFrame(stage: Konva.Stage, paper: PaperSetting | undefined): str
   }
 }
 
+// ---- vector output -------------------------------------------------------
+
+/** Arial faces jsPDF needs to write Vietnamese text as real (selectable, sharp) text. */
+const FONT_FACES: [file: string, style: string][] = [
+  ['arial.ttf', 'normal'],
+  ['arialbd.ttf', 'bold'],
+  ['ariali.ttf', 'italic'],
+  ['arialbi.ttf', 'bolditalic'],
+];
+let fontCache: Promise<Map<string, string> | null> | null = null;
+
+function toBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** The fonts from the local server (Windows' own Arial); null when not available → raster pages. */
+function fetchFonts(): Promise<Map<string, string> | null> {
+  fontCache ??= (async () => {
+    const out = new Map<string, string>();
+    for (const [file] of FONT_FACES) {
+      try {
+        const res = await fetch(`/api/font/${file}`);
+        if (res.ok) out.set(file, toBase64(await res.arrayBuffer()));
+      } catch {
+        /* no server route: fall through */
+      }
+    }
+    // the regular face is the minimum; missing bold/italic fall back to it
+    return out.has('arial.ttf') ? out : null;
+  })();
+  return fontCache.then((f) => {
+    if (!f) fontCache = null; // try again next time (server may have been started meanwhile)
+    return f;
+  });
+}
+
+function registerFonts(doc: jsPDF, fonts: Map<string, string>) {
+  for (const [file, style] of FONT_FACES) {
+    const data = fonts.get(file) ?? fonts.get('arial.ttf')!;
+    const name = fonts.has(file) ? file : `arial-${style}.ttf`;
+    doc.addFileToVFS(name, data);
+    doc.addFont(name, 'Arial', style);
+  }
+}
+
+/** Konva canvas wrapper drawing into jsPDF's canvas-like context. */
+type SceneCanvasCtor = new (cfg: { width: number; height: number; pixelRatio: number }) => {
+  getContext(): { _context: unknown };
+};
+
+/**
+ * Draws the whole sheet frame as vector graphics on the current PDF page: Konva replays
+ * its drawing calls on jsPDF's context2d, so lines stay lines and text stays text.
+ */
+function drawStageVector(doc: jsPDF, stage: Konva.Stage, paper: PaperSetting | undefined) {
+  const g = frameGeom(paper);
+  const layers = stage.getLayers();
+  if (!layers.length) return;
+  const SceneCanvas = layers[0].getCanvas().constructor as unknown as SceneCanvasCtor;
+  const kc = new SceneCanvas({ width: 10, height: 10, pixelRatio: 1 });
+  const ctx = doc.context2d;
+  kc.getContext()._context = ctx;
+  const saved = { x: stage.x(), y: stage.y(), scaleX: stage.scaleX(), scaleY: stage.scaleY() };
+  const hidden = [...stage.find('.pin-marker'), ...stage.find('.grid-layer'), ...stage.find('.edit-aid')].filter((n) => n.visible());
+  hidden.forEach((n) => n.visible(false));
+  stage.position({ x: 0, y: 0 });
+  stage.scale({ x: 1, y: 1 });
+  ctx.save();
+  ctx.scale(g.wMm / g.w, g.hMm / g.h);
+  try {
+    for (const layer of layers) {
+      if (!layer.isVisible()) continue;
+      const clear = layer.clearBeforeDraw();
+      layer.clearBeforeDraw(false);
+      try {
+        layer.drawScene(kc as unknown as Parameters<Konva.Layer['drawScene']>[0]);
+      } finally {
+        layer.clearBeforeDraw(clear);
+      }
+    }
+  } finally {
+    ctx.restore();
+    stage.scale({ x: saved.scaleX, y: saved.scaleY });
+    stage.position({ x: saved.x, y: saved.y });
+    hidden.forEach((n) => n.visible(true));
+    stage.batchDraw();
+  }
+}
+
 /** Panel area to print, mm: the panel and every device placed on it (not the staging area). */
 function panelCrop(panel: PanelSheet) {
   let x1 = 0,
@@ -140,6 +232,12 @@ function snapshotPanel(stage: Konva.Stage, crop: { x: number; y: number; w: numb
  * terminal diagram and the cable list.
  */
 export async function exportProjectToPdf(): Promise<void> {
+  const { doc, fileName } = await buildProjectPdf();
+  doc.save(fileName);
+}
+
+/** The whole drawing set as a PDF document (not saved yet). */
+export async function buildProjectPdf(): Promise<{ doc: jsPDF; fileName: string }> {
   const store = useStore.getState();
   const { project } = store;
   const originalTab = store.activeTab;
@@ -261,11 +359,11 @@ export async function exportProjectToPdf(): Promise<void> {
   const nextPage = (paper?: PaperSetting): jsPDF => {
     const format = (paper?.size ?? 'A3').toLowerCase();
     const orientation = paper?.orientation ?? 'landscape';
-    if (!doc) doc = new jsPDF({ orientation, unit: 'mm', format });
+    if (!doc) doc = new jsPDF({ orientation, unit: 'mm', format, compress: true });
     else doc.addPage(format, orientation);
     return doc;
   };
-  const reportPage = (dataUrl: string) => nextPage().addImage(dataUrl, 'PNG', 0, 0, REPORT_W, REPORT_H);
+  const reportPage = (dataUrl: string) => nextPage().addImage(dataUrl, 'PNG', 0, 0, REPORT_W, REPORT_H, undefined, 'FAST');
 
   reportPage(renderCover(project, footer('Bìa', 'Trang bìa'), today));
   const toc = tocSection(entries);
@@ -279,6 +377,9 @@ export async function exportProjectToPdf(): Promise<void> {
     pendingWire: null,
     printPages: total,
   });
+  // schematic pages go out as vectors when the Arial fonts can be had, else as pictures
+  const fonts = await fetchFonts();
+  let fontsAdded = false;
   try {
     for (const sheet of project.schematicSheets) {
       useStore.setState({ activeTab: 'wiring', activeSheetId: sheet.id });
@@ -286,7 +387,12 @@ export async function exportProjectToPdf(): Promise<void> {
       const stage = getStage(`wiring:${sheet.id}`);
       if (!stage) continue;
       const g = frameGeom(sheet.paper);
-      nextPage(sheet.paper).addImage(snapshotFrame(stage, sheet.paper), 'PNG', 0, 0, g.wMm, g.hMm);
+      const pdf = nextPage(sheet.paper);
+      if (fonts) {
+        if (!fontsAdded) registerFonts(pdf, fonts);
+        fontsAdded = true;
+        drawStageVector(pdf, stage, sheet.paper);
+      } else pdf.addImage(snapshotFrame(stage, sheet.paper), 'PNG', 0, 0, g.wMm, g.hMm, undefined, 'FAST');
     }
 
     let page = project.schematicSheets.length + 1;
@@ -374,5 +480,5 @@ export async function exportProjectToPdf(): Promise<void> {
     });
   }
 
-  (doc ?? nextPage()).save(`${project.name || 'ban-ve'}.pdf`);
+  return { doc: doc ?? nextPage(), fileName: `${project.name || 'ban-ve'}.pdf` };
 }
