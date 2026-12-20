@@ -26,6 +26,7 @@ npm test         # kiểm thử tự động: đánh số, tham chiếu chéo, t
 
 **Sơ đồ đấu nối**
 - Thư viện ký hiệu IEC: át, contactor, rơ le, động cơ, đèn, nút, cầu đấu, PLC, biến tần…
+- Kéo thả ký hiệu vào trang, hoặc bấm 1 lần vào ký hiệu rồi bấm lên bản vẽ để đặt liên tục nhiều cái (điểm chia T, điểm ngắt…). Esc hoặc chuột phải để thôi.
 - Tự đánh mã thiết bị (-Q1, -K1…) và số dây theo quy tắc riêng: theo trang, theo cột…
 - Tham chiếu chéo cuộn hút và tiếp điểm, điểm ngắt và điện thế, black box, điểm PLC.
 - Trang được xếp thành cây thư mục, có số thứ tự và tên bản vẽ. Mỗi trang chọn được khổ giấy.

@@ -4,6 +4,7 @@ import type { SymbolDef } from '../types';
 import { SymbolThumb } from './SymbolThumb';
 import { PartPalette } from './PartPalette';
 import { MacroPalette } from './MacroPalette';
+import { usePlacing } from '../placing';
 
 const OFFERED = SYMBOL_LIBRARY.filter((s) => !s.hidden);
 const CATEGORIES = Array.from(new Set(OFFERED.map((s) => s.category)));
@@ -24,6 +25,15 @@ export function SymbolPalette() {
     localStorage.setItem(VIEW_KEY, v);
   };
   const q = filter.trim().toLowerCase();
+  const placing = usePlacing((s) => s.type);
+  // One click picks the symbol for "click to place" on the page (again: put it down); drag still works.
+  const pick = (s: SymbolDef) => ({
+    draggable: true,
+    onDragStart: (e: React.DragEvent) => startDrag(e, s),
+    onClick: () => usePlacing.getState().toggle(s.type),
+    'aria-pressed': placing === s.type,
+  });
+  const cls = (base: string, s: SymbolDef) => (placing === s.type ? `${base} placing` : base);
 
   return (
     <div className="palette">
@@ -59,7 +69,7 @@ export function SymbolPalette() {
             {tiles ? (
               <div className="palette-tiles">
                 {items.map((s) => (
-                  <div key={s.type} className="palette-tile" title={s.label} draggable onDragStart={(e) => startDrag(e, s)}>
+                  <div key={s.type} className={cls('palette-tile', s)} title={`${s.label} · bấm để đặt nhiều lần`} {...pick(s)}>
                     {s.icon}
                   </div>
                 ))}
@@ -67,7 +77,7 @@ export function SymbolPalette() {
             ) : view === 'icon' ? (
               <div className="palette-icons">
                 {items.map((s) => (
-                  <div key={s.type} className="palette-icon" title={s.label} draggable onDragStart={(e) => startDrag(e, s)}>
+                  <div key={s.type} className={cls('palette-icon', s)} title={`${s.label} · bấm để đặt nhiều lần`} {...pick(s)}>
                     <SymbolThumb def={s} />
                     <span>{s.label}</span>
                   </div>
@@ -75,7 +85,7 @@ export function SymbolPalette() {
               </div>
             ) : (
               items.map((s) => (
-                <div key={s.type} className="palette-item" draggable onDragStart={(e) => startDrag(e, s)}>
+                <div key={s.type} className={cls('palette-item', s)} {...pick(s)}>
                   {s.label}
                 </div>
               ))
@@ -84,7 +94,8 @@ export function SymbolPalette() {
         );
       })}
       <p className="palette-hint">
-        Kéo thả ký hiệu vào bản vẽ. Click vào 2 chấm nối (pin) để vẽ dây. Đặt điểm chia T (├ ┬…) lên đường dây để rẽ nhánh,
+        Kéo thả ký hiệu vào bản vẽ, hoặc bấm 1 lần vào ký hiệu rồi bấm lên bản vẽ để đặt (bấm tiếp để đặt thêm, Esc
+        hoặc chuột phải để thôi). Click vào 2 chấm nối (pin) để vẽ dây. Đặt điểm chia T (├ ┬…) lên đường dây để rẽ nhánh,
         dùng góc (┐ ┘…) ở đầu nhánh: dây tự nối khi các chân thẳng hàng.
       </p>
     </div>

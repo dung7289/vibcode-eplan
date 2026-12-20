@@ -53,6 +53,7 @@ const GUIDE: { title: string; steps: string[] }[] = [
     title: 'Vẽ sơ đồ đấu nối',
     steps: [
       'Kéo ký hiệu từ cột trái vào trang. Mã thiết bị (-Q1, -K1…) tự đánh theo "Quy tắc đánh số".',
+      'Cần đặt nhiều lần (điểm chia T, điểm ngắt…): bấm 1 lần vào ký hiệu ở cột trái, rồi bấm lên bản vẽ ở từng chỗ cần đặt. Esc hoặc chuột phải để thôi.',
       'Bấm vào chấm nối của một ký hiệu rồi bấm chấm nối khác để vẽ dây; chân thẳng hàng nhau được tự nối.',
       'Các trang nằm trong cây bên trái: đổi tên, thêm trang, nhân bản trang tại đó.',
       '"Mạch mẫu" ở đầu cột ký hiệu: kéo vào trang để chèn cả mạch (mã và số dây tự đánh tiếp). Chọn một cụm rồi bấm "Lưu mạch mẫu" để dùng lại.',

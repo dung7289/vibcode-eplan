@@ -19,6 +19,7 @@ import { registerStage } from '../canvasRefs';
 import { importEma } from '../import/emaImport';
 import { SaveMacroDialog } from './MacroPalette';
 import { findMacro } from '../macros';
+import { usePlacing } from '../placing';
 import { snapTerminalToWire, stripTagsToHide, terminalsAcross, throughAxis, wireSegments } from '../terminalInsert';
 import type { SchematicSheet, Wire, WireEndpoint } from '../types';
 
@@ -97,6 +98,9 @@ interface GroupDrag {
   dy: number;
 }
 
+const EMPTY_PINS = new Set<string>();
+const noop = () => {};
+
 export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
@@ -109,6 +113,10 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
   const allSheetIds = useStore((s) => s.project.schematicSheets.map((sh) => sh.id).join(','));
   const macroInputRef = useRef<HTMLInputElement>(null);
   const [saveMacro, setSaveMacro] = useState(false);
+  /** Symbol picked in the palette for "click to place", and where its preview follows the pointer. */
+  const placing = usePlacing((s) => s.type);
+  const placingDef = placing ? SYMBOL_BY_TYPE[placing] : undefined;
+  const [ghostAt, setGhostAt] = useState<{ x: number; y: number } | null>(null);
 
   const projectName = useStore((s) => s.project.name);
   const sheetIndex = useStore((s) => s.project.schematicSheets.findIndex((sh) => sh.id === sheet.id));
@@ -358,7 +366,8 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
       const ctrl = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (e.key === 'Escape') {
-        if (useStore.getState().pendingWire) cancelWire();
+        if (usePlacing.getState().type) usePlacing.getState().setType(null);
+        else if (useStore.getState().pendingWire) cancelWire();
         else select(null);
         return;
       }
@@ -435,9 +444,31 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
   const crossing = marquee ? marquee.x2 < marquee.x1 : false;
   const canPaste = clipboard?.kind === 'symbols';
 
+  /** Put a symbol from the palette down at `pos` (drawing coordinates), centred on it. */
+  function placeSymbolAt(type: string, pos: { x: number; y: number }) {
+    const def = SYMBOL_BY_TYPE[type];
+    if (!def) return;
+    // A terminal dropped on (or next to) a wire goes onto it and cuts it.
+    if (def.autoNumberSpec) {
+      const onWire = snapTerminalToWire(type, pos, segments, GRID_SIZE);
+      if (onWire) {
+        insertTerminals(sheet.id, [onWire]);
+        return;
+      }
+    }
+    const snapped = snapSymbolPosition(def, 0, pos.x - def.width / 2, pos.y - def.height / 2, GRID_SIZE);
+    addSymbol(sheet.id, type, snapped.x, snapped.y);
+  }
+  const ghost =
+    placingDef && ghostAt
+      ? snapSymbolPosition(placingDef, 0, ghostAt.x - placingDef.width / 2, ghostAt.y - placingDef.height / 2, GRID_SIZE)
+      : null;
+
   let hint = '';
   if (terminalRow)
     hint = `Cầu đấu hàng loạt: kéo một đường cắt qua các dây (từ chỗ trống) · dải ${rowTemplate?.tag || '-X1'}${rowTemplate ? ' (theo cầu đấu đang chọn)' : ''} · Esc để thoát`;
+  else if (placingDef)
+    hint = `Đang đặt "${placingDef.label}": bấm lên bản vẽ để đặt, bấm tiếp để đặt thêm · Esc hoặc chuột phải để thôi`;
   else if (pendingWire) hint = 'Đang nối dây: bấm vào chân đích (tự bắt điểm gần nhất) · Esc để hủy';
   else if (selectedIds.length > 1)
     hint = `Đã chọn ${selectedIds.length} thiết bị · kéo để di chuyển cả nhóm · phím mũi tên · Ctrl+C / Ctrl+V / Ctrl+D · Delete`;
@@ -446,7 +477,7 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
     <div
       ref={containerRef}
       className="canvas-host"
-      style={{ cursor: pointer.cursor }}
+      style={{ cursor: pointer.cursor ?? (placingDef ? 'crosshair' : undefined) }}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -466,20 +497,7 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
           return;
         }
         const type = e.dataTransfer.getData('symbol-type');
-        if (!type) return;
-        const pos = pointer.toLocal(e.clientX, e.clientY);
-        const def = SYMBOL_BY_TYPE[type];
-        if (!def) return;
-        // A terminal dropped on (or next to) a wire goes onto it and cuts it.
-        if (def.autoNumberSpec) {
-          const onWire = snapTerminalToWire(type, pos, segments, GRID_SIZE);
-          if (onWire) {
-            insertTerminals(sheet.id, [onWire]);
-            return;
-          }
-        }
-        const snapped = snapSymbolPosition(def, 0, pos.x - def.width / 2, pos.y - def.height / 2, GRID_SIZE);
-        addSymbol(sheet.id, type, snapped.x, snapped.y);
+        if (type) placeSymbolAt(type, pointer.toLocal(e.clientX, e.clientY));
       }}
     >
       <div className="canvas-tools">
@@ -603,10 +621,26 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
         y={view.y}
         onWheel={handleWheel}
         onMouseDown={pointer.onMouseDown}
-        onMouseMove={pointer.onMouseMove}
-        onMouseLeave={pointer.onMouseLeave}
+        onMouseMove={(e) => {
+          pointer.onMouseMove(e);
+          if (placingDef) setGhostAt(pointer.toLocal(e.evt.clientX, e.evt.clientY));
+        }}
+        onMouseLeave={() => {
+          pointer.onMouseLeave();
+          setGhostAt(null);
+        }}
+        onContextMenu={(e) => {
+          if (!usePlacing.getState().type) return;
+          e.evt.preventDefault();
+          usePlacing.getState().setType(null);
+        }}
         onClick={(e) => {
           if (pointer.consumeClick() || e.evt.button !== 0) return;
+          const placeType = usePlacing.getState().type;
+          if (placeType) {
+            placeSymbolAt(placeType, pointer.toLocal(e.evt.clientX, e.evt.clientY));
+            return;
+          }
           const onEmpty = e.target === e.target.getStage();
           if (pendingWire) {
             // Snap: a click near a connection point finishes the wire there.
@@ -638,7 +672,8 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
                   strokeWidth={isSelected ? 2.5 : 1.4}
                   hitStrokeWidth={10}
                   onClick={(e) => {
-                    if (useStore.getState().pendingWire || e.evt.button !== 0) return; // let the stage finish the wire
+                    // let the stage finish the wire / place the picked symbol
+                    if (useStore.getState().pendingWire || usePlacing.getState().type || e.evt.button !== 0) return;
                     e.cancelBubble = true;
                     select({ kind: 'wire', id: wire.id });
                   }}
@@ -696,7 +731,7 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
                 potentialRef={xrefs.potentials.get(symbol.id)}
                 snapPosition={(x, y) => snapSymbolPosition(def, symbol.rotation, x, y, GRID_SIZE)}
                 onSelect={(additive) => {
-                  if (useStore.getState().pendingWire) return; // click is finishing a wire
+                  if (useStore.getState().pendingWire || usePlacing.getState().type) return; // click is finishing a wire / placing
                   if (!additive) {
                     select({ kind: 'symbol', id: symbol.id });
                     return;
@@ -724,6 +759,7 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
                   moveSymbols(sheet.id, ids, snapped.x - original.x, snapped.y - original.y);
                 }}
                 onPinClick={(pinId) => {
+                  if (usePlacing.getState().type) return; // the stage click places the picked symbol
                   if (!pendingWire) {
                     startWire({ symbolId: symbol.id, pinId });
                   } else {
@@ -734,6 +770,24 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
             );
           })}
         </Layer>
+        {placingDef && ghost && (
+          <Layer listening={false} opacity={0.45}>
+            <SymbolNode
+              symbol={{ id: 'placing-ghost', type: placingDef.type, x: ghost.x, y: ghost.y, rotation: 0, tag: '', spec: '' }}
+              def={placingDef}
+              contactImageY={geom.contactImageY}
+              selected={false}
+              activePinKey={null}
+              connectedPins={EMPTY_PINS}
+              snapPosition={(x, y) => ({ x, y })}
+              onSelect={noop}
+              onDragStart={noop}
+              onDragMove={noop}
+              onDragEnd={noop}
+              onPinClick={noop}
+            />
+          </Layer>
+        )}
         {pendingWire && wireStart && (
           <WirePreview stage={stage} from={wireStart} pins={wireTargets} grid={GRID_SIZE} onTarget={onSnapTarget} />
         )}
