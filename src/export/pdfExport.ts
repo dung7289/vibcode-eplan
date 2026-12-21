@@ -91,7 +91,7 @@ function toBase64(buf: ArrayBuffer): string {
 }
 
 /** The fonts from the local server (Windows' own Arial); null when not available → raster pages. */
-function fetchFonts(): Promise<Map<string, string> | null> {
+export function fetchFonts(): Promise<Map<string, string> | null> {
   fontCache ??= (async () => {
     const out = new Map<string, string>();
     for (const [file] of FONT_FACES) {
@@ -111,7 +111,7 @@ function fetchFonts(): Promise<Map<string, string> | null> {
   });
 }
 
-function registerFonts(doc: jsPDF, fonts: Map<string, string>) {
+export function registerFonts(doc: jsPDF, fonts: Map<string, string>) {
   for (const [file, style] of FONT_FACES) {
     const data = fonts.get(file) ?? fonts.get('arial.ttf')!;
     const name = fonts.has(file) ? file : `arial-${style}.ttf`;

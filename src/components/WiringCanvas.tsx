@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { IconButton } from './icons';
 import { useFocusView } from '../focus';
 import { Circle, Group, Layer, Line, Rect, Stage, Text } from 'react-konva';
 import type Konva from 'konva';
@@ -501,39 +502,24 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
       }}
     >
       <div className="canvas-tools">
-        <button title="Copy các thiết bị đang chọn (Ctrl+C)" disabled={!selectedIds.length} onClick={copySelection}>
-          Copy
-        </button>
-        <button
-          title="Dán (Ctrl+V dán tại con trỏ chuột). Dán sang trang khác: giữ nguyên vị trí"
-          disabled={!canPaste}
-          onClick={() => paste(null)}
-        >
-          Dán
-        </button>
-        <button title="Nhân bản thiết bị đang chọn (Ctrl+D)" disabled={!selectedIds.length} onClick={duplicateSelection}>
-          Nhân bản
-        </button>
-        <button
-          title="Tạo trang mới (cuối dự án) giống hệt trang này; tên thiết bị và số dây đánh lại theo quy tắc"
-          onClick={() => duplicateSheet(sheet.id)}
-        >
-          Copy trang
-        </button>
-        <button
-          title="Lưu các ký hiệu đang chọn (cùng dây nối giữa chúng) thành mạch mẫu, dùng lại ở mọi dự án"
+        <IconButton icon="copy" label="Copy (Ctrl+C)" tip="Copy các thiết bị đang chọn" disabled={!selectedIds.length} onClick={copySelection} />
+        <IconButton icon="paste" label="Dán (Ctrl+V)" tip="Ctrl+V dán tại con trỏ chuột. Dán sang trang khác: giữ nguyên vị trí" disabled={!canPaste} onClick={() => paste(null)} />
+        <IconButton icon="duplicate" label="Nhân bản (Ctrl+D)" tip="Nhân bản thiết bị đang chọn" disabled={!selectedIds.length} onClick={duplicateSelection} />
+        <IconButton icon="copyPage" label="Copy trang" tip="Tạo trang mới (cuối dự án) giống hệt trang này; tên thiết bị và số dây đánh lại theo quy tắc" onClick={() => duplicateSheet(sheet.id)} />
+        <IconButton
+          icon="saveMacro"
+          label="Lưu mạch mẫu"
+          tip="Lưu các ký hiệu đang chọn (cùng dây nối giữa chúng) thành mạch mẫu, dùng lại ở mọi dự án"
           disabled={!selectedIds.length}
           onClick={() => setSaveMacro(true)}
-        >
-          Lưu mạch mẫu
-        </button>
+        />
         {saveMacro && <SaveMacroDialog sheetId={sheet.id} ids={selectedIds} onClose={() => setSaveMacro(false)} />}
-        <button
-          title="Nhập macro EPLAN (.ema): đặt các thiết bị trong macro vào trang này (tên, số chân, vị trí theo mm)"
+        <IconButton
+          icon="importFile"
+          label="Nhập macro EPLAN (.ema)"
+          tip="Đặt các thiết bị trong macro vào trang này (tên, số chân, vị trí theo mm)"
           onClick={() => macroInputRef.current?.click()}
-        >
-          Nhập macro .ema
-        </button>
+        />
         <input
           ref={macroInputRef}
           type="file"
@@ -556,24 +542,25 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
           }}
         />
         <span className="tools-sep" />
-        <button
+        <IconButton
+          icon="link"
           className={autoConnect ? 'on' : ''}
-          title="Tự động nối hai chân đối diện nhau trên cùng một đường thẳng (như EPLAN autoconnect)"
+          aria-pressed={autoConnect}
+          label={`Tự nối dây: ${autoConnect ? 'Bật' : 'Tắt'}`}
+          tip="Tự động nối hai chân đối diện nhau trên cùng một đường thẳng (như EPLAN autoconnect)"
           onClick={() => setAutoConnect(!autoConnect)}
-        >
-          Tự nối dây: {autoConnect ? 'Bật' : 'Tắt'}
-        </button>
-        <button
+        />
+        <IconButton
+          icon="terminals"
           className={terminalRow ? 'on' : ''}
-          title="Kéo một đường cắt ngang các dây: mỗi dây được chèn một cầu đấu, đánh số liên tiếp (Esc để thoát)"
+          aria-pressed={terminalRow}
+          label="Cầu đấu hàng loạt"
+          tip="Kéo một đường cắt ngang các dây: mỗi dây được chèn một cầu đấu, đánh số liên tiếp (Esc để thoát)"
           onClick={() => setTerminalRow(!terminalRow)}
-        >
-          Cầu đấu hàng loạt
-        </button>
-        <button title="Xem vừa trang" onClick={() => setView(fitView(size.width, size.height, geom))}>
-          Vừa trang
-        </button>
-        <span className="paper-picker" title="Khổ giấy của trang này (in và xuất PDF đúng khổ)">
+        />
+        <IconButton icon="fit" label="Vừa trang" tip="Xem vừa toàn bộ trang trên màn hình" onClick={() => setView(fitView(size.width, size.height, geom))} />
+        <span className="tools-sep" />
+        <span className="paper-picker" data-tip="Khổ giấy" data-tip-desc="Khổ giấy và chiều của trang này (in và xuất PDF đúng khổ)">
           Khổ
           <select
             value={geom.paper.size}
@@ -600,12 +587,12 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
             <option value="landscape">Ngang</option>
             <option value="portrait">Dọc</option>
           </select>
-          <button
-            title="Dùng khổ giấy này cho mọi trang của dự án"
+          <IconButton
+            icon="layers"
+            label="Áp dụng cho mọi trang"
+            tip="Dùng khổ giấy này cho mọi trang của dự án"
             onClick={() => setSheetPaper(allSheetIds.split(','), sheet.paper ?? DEFAULT_PAPER)}
-          >
-            Cho mọi trang
-          </button>
+          />
         </span>
       </div>
       <div className="canvas-hint">

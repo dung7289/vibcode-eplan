@@ -181,18 +181,25 @@ export function Toolbar() {
       <span className="toolbar-sep" />
       <button
         disabled={busy}
+        title={mode === 'cad' ? 'Xuất riêng bản vẽ CAD 2D / layout tủ ra một file PDF (khổ A3, vector, có tỉ lệ)' : 'Xuất bộ bản vẽ chính (bìa, mục lục, sơ đồ, bố trí tủ, cutout, đấu nối, cáp) ra một file PDF'}
         onClick={async () => {
           setBusy(true);
           try {
             // jsPDF and the report pages load only when a PDF is made.
-            const { exportProjectToPdf } = await import('../export/pdfExport');
-            await exportProjectToPdf();
+            // Each mode exports its own file: the main drawing set, or the CAD sheet alone.
+            if (mode === 'cad') {
+              const { exportCadToPdf } = await import('../export/cadPdf');
+              await exportCadToPdf();
+            } else {
+              const { exportProjectToPdf } = await import('../export/pdfExport');
+              await exportProjectToPdf();
+            }
           } finally {
             setBusy(false);
           }
         }}
       >
-        {busy ? 'Đang xuất...' : 'Xuất PDF'}
+        {busy ? 'Đang xuất...' : mode === 'cad' ? 'Xuất PDF (CAD)' : 'Xuất PDF'}
       </button>
       <button
         onClick={async () => {

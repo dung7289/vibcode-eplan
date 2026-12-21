@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Splitter } from '../Splitter';
 import type { ReactNode } from 'react';
 import { v4 as uuid } from 'uuid';
 import { useStore } from '../../store';
@@ -887,6 +888,7 @@ function CadEditor({ doc }: { doc: CadDocument }) {
             <LayerList doc={doc} />
           )}
         </div>
+        <Splitter pane="cadSide" dir="x" sign={1} />
 
         <div className="cad-canvas" ref={wrapRef}>
           <svg
@@ -960,6 +962,8 @@ function CadEditor({ doc }: { doc: CadDocument }) {
               );
             })()}
         </div>
+
+        <Splitter pane="cadProps" dir="x" sign={-1} />
 
         <CadProperties doc={doc} sel={selEntities} single={single} onMsg={say} />
       </div>

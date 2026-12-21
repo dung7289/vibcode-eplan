@@ -134,7 +134,7 @@ input {
 }
 
 .palette {
-  width: 220px;
+  width: var(--w-palette, 220px);
   flex-shrink: 0;
   overflow-y: auto;
   background: var(--panel-bg);
@@ -367,7 +367,8 @@ input {
 }
 
 .data-table-wrap {
-  height: 220px;
+  height: var(--h-bottom, 220px);
+  flex: none;
   overflow: auto;
   border-top: 1px solid var(--border);
   background: var(--panel-bg);
@@ -415,7 +416,7 @@ input {
 }
 
 .properties {
-  width: 240px;
+  width: var(--w-props, 240px);
   flex-shrink: 0;
   background: var(--panel-bg);
   border-left: 1px solid var(--border);
@@ -1359,7 +1360,8 @@ button.primary {
   width: 250px; flex: none; display: flex; flex-direction: column; min-height: 0;
   background: var(--panel-bg); font-size: 12px;
 }
-.cad-side { border-right: 1px solid var(--border); }
+.cad-side { border-right: 1px solid var(--border); width: var(--w-cad-side, 250px); }
+.cad-props { width: var(--w-cad-props, 250px); }
 .cad-props { border-left: 1px solid var(--border); overflow: auto; padding: 8px; gap: 6px; }
 .cad-side-tabs { display: flex; border-bottom: 1px solid var(--border); }
 .cad-side-tabs button { flex: 1; border: none; border-radius: 0; background: transparent; padding: 6px; color: var(--text); border-bottom: 2px solid transparent; }
@@ -1488,7 +1490,7 @@ td.issue-info,
 
 /* page navigator: project folder tree */
 .page-tree {
-  width: 200px;
+  width: var(--w-tree, 200px);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -1889,3 +1891,145 @@ kbd {
   width: 120px;
 }
 .lazy-loading { padding: 24px; color: #666; }
+
+/* ---- Icon tool bars on the canvases */
+.canvas-tools {
+  gap: 2px;
+  padding: 3px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #d5d9df;
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: calc(100% - 16px);
+}
+.canvas-tools button.icon-btn {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: #374151;
+}
+.canvas-tools button.icon-btn:hover:not(:disabled) {
+  background: #eef2f7;
+  border-color: #d5d9df;
+  color: #111827;
+}
+.canvas-tools button.icon-btn:active:not(:disabled) {
+  background: #e2e8f0;
+}
+.canvas-tools button.icon-btn.active,
+.canvas-tools button.icon-btn.on {
+  background: #e0ecff;
+  border-color: #93b4f0;
+  color: var(--accent, #1d4ed8);
+}
+.canvas-tools button.icon-btn:disabled {
+  opacity: 0.35;
+}
+.canvas-tools button.icon-btn:focus-visible {
+  outline: 2px solid var(--accent, #1d4ed8);
+  outline-offset: 1px;
+}
+.icon-btn-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 10px;
+  line-height: 15px;
+  font-weight: 600;
+  text-align: center;
+}
+.canvas-tools .canvas-tools-sep,
+.canvas-tools .tools-sep {
+  width: 1px;
+  height: 20px;
+  align-self: center;
+  background: #d5d9df;
+  margin: 0 3px;
+}
+.canvas-tools .paper-picker {
+  padding: 0 2px 0 4px;
+}
+.canvas-tools .paper-picker select {
+  height: 26px;
+  border-radius: 5px;
+}
+
+/* ---- Tooltip (one for the app, see TooltipLayer) */
+.app-tooltip {
+  position: fixed;
+  z-index: 10000;
+  max-width: 300px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: #1f2937;
+  color: #f9fafb;
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  animation: app-tooltip-in 0.12s ease-out;
+}
+.app-tooltip-label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.app-tooltip-desc {
+  margin-top: 2px;
+  color: #d1d5db;
+  font-size: 11.5px;
+}
+@keyframes app-tooltip-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ---- Pane splitters (drag to resize, double-click to reset) */
+.splitter {
+  flex: none;
+  position: relative;
+  z-index: 4;
+  background: transparent;
+  transition: background 0.12s;
+}
+.splitter-x {
+  width: 6px;
+  margin: 0 -3px;
+  cursor: col-resize;
+}
+.splitter-y {
+  height: 6px;
+  margin: -3px 0;
+  cursor: row-resize;
+}
+.splitter:hover,
+.splitter.dragging {
+  background: rgba(37, 99, 235, 0.35);
+}
+.page-tree.collapsed + .splitter {
+  display: none;
+}
+body.resizing-x,
+body.resizing-x * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+body.resizing-y,
+body.resizing-y * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}

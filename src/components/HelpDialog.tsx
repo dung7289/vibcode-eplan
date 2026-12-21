@@ -75,6 +75,8 @@ const GUIDE: { title: string; steps: string[] }[] = [
     steps: [
       'Danh sách dây, địa chỉ PLC, hàng kẹp, danh sách cáp nằm ở các tab dưới bản vẽ. Nhập chiều dài cáp ngay trong danh sách cáp.',
       '"Xuất PDF": bộ bản vẽ đầy đủ (bìa, mục lục, sơ đồ, layout, khoét lỗ, hàng kẹp, cáp). Trang sơ đồ ra dạng vector, phóng to vẫn nét.',
+      'Các nút trên bản vẽ là biểu tượng: trỏ chuột vào để xem tên và cách dùng. Kéo đường viền giữa các khung (cây trang, thư viện, bảng dưới, thuộc tính) để đổi kích thước; bấm đúp đường viền để về mặc định.',
+      'Ở chế độ "CAD 2D & Layout tủ", nút "Xuất PDF (CAD)" xuất riêng bản vẽ CAD ra một file PDF khác (A3, vector, có tỉ lệ và khung tên).',
       '"Xuất Excel": danh sách thiết bị, dây, PLC, hàng kẹp, cáp và tổng hợp cáp theo loại.',
       '"Xuất DXF": trang đang mở thành file AutoCAD.',
       'File Excel có sheet "Tiên lượng" theo mẫu công ty; nút "Xuất JSON dự toán" cho file khối lượng để lập dự toán.',

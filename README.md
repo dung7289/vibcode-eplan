@@ -44,7 +44,7 @@ npm test         # kiểm thử tự động: đánh số, tham chiếu chéo, t
 
 **Báo cáo**
 - Các bảng dưới bản vẽ: danh sách dây, địa chỉ PLC (I/Q), sơ đồ hàng kẹp, danh sách cáp (có cột chiều dài và tổng theo loại cáp), kiểm tra thiết kế.
-- **Xuất PDF**: bìa, mục lục, sơ đồ, layout, khoét lỗ, hàng kẹp, cáp. Mọi trang có khung tên của công ty. Trang sơ đồ ra dạng vector: phóng to vẫn nét, chữ chọn và tìm được trong PDF (dùng phông Arial của Windows; nếu không lấy được phông thì ra dạng ảnh như cũ).
+- **Xuất PDF**: bìa, mục lục, sơ đồ, layout, khoét lỗ, hàng kẹp, cáp. Mọi trang có khung tên của công ty. Trang sơ đồ ra dạng vector: phóng to vẫn nét, chữ chọn và tìm được trong PDF (dùng phông Arial của Windows; nếu không lấy được phông thì ra dạng ảnh như cũ). Ở chế độ **CAD 2D & Layout tủ**, nút **Xuất PDF (CAD)** xuất riêng bản vẽ CAD ra một file khác (khổ A3, vector, tự chọn tỉ lệ chuẩn, có khung tên), không gộp vào bộ bản vẽ chính.
 - **Vật tư phụ** (dưới trang layout tủ, cạnh BOM): ước tính dây đơn theo mét, cáp theo bảng chiều dài, đầu cos theo tiết diện, ống lồng số dây, nhãn thiết bị/cáp/mica mặt cửa, chặn cuối thanh DIN. Chỉnh được chiều dài dây trung bình và % dự phòng.
 - **Xuất Excel**: thiết bị (BOM), vật tư phụ, **Tiên lượng** theo mẫu công ty (STT, MSCV, diễn giải khối lượng, công thức làm tròn, thành tiền, cộng hạng mục), dây, PLC, hàng kẹp, cáp, tổng hợp cáp, kết quả kiểm tra.
 - **Xuất JSON dự toán**: file khối lượng để đưa vào công cụ lập dự toán (điền đơn giá).

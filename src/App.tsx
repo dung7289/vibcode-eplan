@@ -15,6 +15,9 @@ import { useCadUi } from './cadUi';
 // The 2D CAD workspace loads when it is first opened.
 const CadWorkspace = lazy(() => import('./components/cad/CadWorkspace').then((m) => ({ default: m.CadWorkspace })));
 import { PageTree } from './components/PageTree';
+import { Splitter } from './components/Splitter';
+import { TooltipLayer } from './components/icons';
+import { paneVars, usePaneSizes } from './layoutSizes';
 
 function SheetTabs() {
   const activeTab = useStore((s) => s.activeTab);
@@ -62,14 +65,16 @@ function App() {
   const errors = issues.filter((i) => i.level === 'error').length;
   const warns = issues.filter((i) => i.level === 'warn').length;
   const mode = useCadUi((s) => s.mode);
+  const sizes = usePaneSizes((s) => s.sizes);
 
   const activeSheet = project.schematicSheets.find((s) => s.id === activeSheetId) ?? project.schematicSheets[0];
   const activePanel = project.panelSheets.find((p) => p.id === activePanelId) ?? project.panelSheets[0];
 
   if (mode === 'cad') {
     return (
-      <div className="app">
+      <div className="app" style={paneVars(sizes)}>
         <Toolbar />
+        <TooltipLayer />
         <Suspense fallback={<div className="lazy-loading">Đang tải CAD 2D…</div>}>
           <CadWorkspace />
         </Suspense>
@@ -78,8 +83,9 @@ function App() {
   }
 
   return (
-    <div className="app">
+    <div className="app" style={paneVars(sizes)}>
       <Toolbar />
+      <TooltipLayer />
       <div className="main-tabs">
         <button className={activeTab === 'wiring' ? 'active' : ''} onClick={() => setActiveTab('wiring')}>
           Sơ đồ đấu nối dây
@@ -93,9 +99,12 @@ function App() {
         {activeTab === 'wiring' ? (
           <>
             <PageTree />
+            <Splitter pane="tree" dir="x" sign={1} />
             <SymbolPalette />
+            <Splitter pane="palette" dir="x" sign={1} />
             <div className="canvas-area">
               <WiringCanvas sheet={activeSheet} />
+              <Splitter pane="bottom" dir="y" sign={-1} />
               <div className="bottom-tabs">
                 <button className={bottom === 'wires' ? 'active' : ''} onClick={() => setBottom('wires')}>
                   Danh sách dây
@@ -121,16 +130,21 @@ function App() {
               {bottom === 'cables' && <CablePanel />}
               {bottom === 'check' && <CheckPanel />}
             </div>
+            <Splitter pane="props" dir="x" sign={-1} />
             <PropertiesPanel sheetId={activeSheet.id} />
           </>
         ) : (
           <>
             <PageTree />
+            <Splitter pane="tree" dir="x" sign={1} />
             <DevicePalette />
+            <Splitter pane="palette" dir="x" sign={1} />
             <div className="canvas-area">
               <PanelCanvas key={activePanel.id} panel={activePanel} />
+              <Splitter pane="bottom" dir="y" sign={-1} />
               <BomPanel />
             </div>
+            <Splitter pane="props" dir="x" sign={-1} />
             <DevicePropertiesPanel panelId={activePanel.id} />
           </>
         )}

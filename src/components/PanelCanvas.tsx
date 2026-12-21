@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { IconButton } from './icons';
 import { useFocusView } from '../focus';
 import { RailTemplateDialog } from './RailTemplateDialog';
 import { Group, Layer, Line, Rect, Stage, Text } from 'react-konva';
@@ -550,87 +551,75 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
       }}
     >
       <div className="canvas-tools">
-        <button title="Copy các thiết bị đang chọn (Ctrl+C)" disabled={!selectedIds.length} onClick={copySelection}>
-          Copy
-        </button>
-        <button title="Dán (Ctrl+V dán tại con trỏ chuột)" disabled={clipboard?.kind !== 'devices'} onClick={() => paste(null)}>
-          Dán
-        </button>
-        <button title="Nhân bản thiết bị đang chọn (Ctrl+D)" disabled={!selectedIds.length} onClick={duplicateSelection}>
-          Nhân bản
-        </button>
-        <button title="Tạo tủ mới giống hệt tủ này" onClick={() => duplicatePanel(panel.id)}>
-          Copy tủ
-        </button>
-        <button title="Xem vừa toàn bộ tủ" onClick={() => setView(fitPanel(size.width, size.height))}>
-          ⛶ Vừa tủ
-        </button>
+        <IconButton icon="copy" label="Copy (Ctrl+C)" tip="Copy các thiết bị đang chọn" disabled={!selectedIds.length} onClick={copySelection} />
+        <IconButton icon="paste" label="Dán (Ctrl+V)" tip="Dán thiết bị đã copy; Ctrl+V dán tại con trỏ chuột" disabled={clipboard?.kind !== 'devices'} onClick={() => paste(null)} />
+        <IconButton icon="duplicate" label="Nhân bản (Ctrl+D)" tip="Nhân bản thiết bị đang chọn" disabled={!selectedIds.length} onClick={duplicateSelection} />
+        <IconButton icon="copyPanel" label="Copy tủ" tip="Tạo tủ mới giống hệt tủ này" onClick={() => duplicatePanel(panel.id)} />
+        <IconButton icon="fit" label="Vừa tủ" tip="Xem vừa toàn bộ tủ trên màn hình" onClick={() => setView(fitPanel(size.width, size.height))} />
         <span className="canvas-tools-sep" />
-        <button
-          title={
+        <IconButton
+          icon="zap"
+          label={panel.door ? 'Tự xếp mặt cửa' : 'Tự xếp lên DIN'}
+          tip={
             panel.door
               ? 'Xếp đèn báo, nút nhấn, đồng hồ lên mặt cửa thành hàng, đồng hồ ở trên. Đang chọn thiết bị: xếp các thiết bị đó; không chọn: xếp các thiết bị ở khu chờ.'
               : 'Xếp thiết bị lắp DIN (MCB, contactor, rơ le, PLC, nguồn, cầu đấu…) lên các thanh DIN trong tủ, từ trên xuống, trái sang phải. Đang chọn thiết bị: xếp các thiết bị đó; không chọn: xếp các thiết bị ở khu chờ.'
           }
           onClick={autoArrange}
-        >
-          {panel.door ? '⚡ Tự xếp mặt cửa' : '⚡ Tự xếp lên DIN'}
-        </button>
+        />
         {!panel.door && (
-          <button title="Tạo nhanh máng điện quanh tấm lắp và giữa các hàng, mỗi hàng một thanh DIN, theo kích thước tủ" onClick={() => setShowTemplate(true)}>
-            ▤ Khung ray &amp; máng
-          </button>
+          <IconButton
+            icon="rails"
+            label="Khung ray & máng"
+            tip="Tạo nhanh máng điện quanh tấm lắp và giữa các hàng, mỗi hàng một thanh DIN, theo kích thước tủ"
+            onClick={() => setShowTemplate(true)}
+          />
         )}
         {showTemplate && <RailTemplateDialog panel={panel} onClose={() => setShowTemplate(false)} onDone={setNote} />}
-        <button
+        <IconButton
+          icon="ruler"
           className={showDims ? 'active' : ''}
-          title={panel.door ? 'Hiện kích thước lỗ khoét trên cửa: lỗ tròn ghi tâm, lỗ vuông ghi mép' : 'Hiện kích thước máng điện (mép tới mép) và tâm thanh DIN'}
+          aria-pressed={showDims}
+          label={showDims ? 'Kích thước tự động: đang hiện' : 'Kích thước tự động: đang ẩn'}
+          tip={panel.door ? 'Hiện kích thước lỗ khoét trên cửa: lỗ tròn ghi tâm, lỗ vuông ghi mép' : 'Hiện kích thước máng điện (mép tới mép) và tâm thanh DIN'}
           onClick={() => setShowDims(!showDims)}
-        >
-          📏 Kích thước
-        </button>
+        />
         {panel.door && (
-          <button
-            title="Xuất bản vẽ khoét lỗ cửa thành file DXF cho máy CNC / laser: lớp CUTOUT chỉ có các lỗ (tròn, chữ nhật), gốc ở góc dưới-trái cửa. Trang khoét lỗ (có bảng lỗ) cũng có trong Xuất PDF."
+          <IconButton
+            icon="scissors"
+            label="DXF khoét lỗ"
+            tip="Xuất bản vẽ khoét lỗ cửa thành file DXF cho máy CNC / laser: lớp CUTOUT chỉ có các lỗ (tròn, chữ nhật), gốc ở góc dưới-trái cửa. Trang khoét lỗ (có bảng lỗ) cũng có trong Xuất PDF."
             onClick={() => {
               const name = useStore.getState().project.name;
               downloadText(exportCadDocumentToDxf(doorCutoutToCadDocument(panel)), `${safeFileName(`${name}-${panel.name}-khoet-lo`)}.dxf`);
             }}
-          >
-            ✂ DXF khoét lỗ
-          </button>
+          />
         )}
-        <button
+        <IconButton
+          icon="measure"
           className={measure ? 'active' : ''}
-          title="Đo và ghi kích thước (phím M): bấm điểm 1, điểm 2, rồi bấm chỗ đặt đường kích thước. Tự bắt góc/cạnh/tâm thiết bị. Kích thước được lưu và in ra PDF. Bấm vào một kích thước rồi Delete để xoá."
+          aria-pressed={measure}
+          label="Đo kích thước (M)"
+          tip="Bấm điểm 1, điểm 2, rồi bấm chỗ đặt đường kích thước. Tự bắt góc/cạnh/tâm thiết bị. Kích thước được lưu và in ra PDF. Bấm vào một kích thước rồi Delete để xoá."
           onClick={() => toggleMeasure(!measure)}
-        >
-          📐 Đo
-        </button>
+        />
         {userDims.length > 0 && (
-          <button
-            title="Xoá mọi kích thước đã ghi trên tủ này"
+          <IconButton
+            icon="eraser"
+            badge={userDims.length}
+            label={`Xoá đo (${userDims.length})`}
+            tip="Xoá mọi kích thước đã ghi trên tủ này"
             onClick={() => {
               setPanelDims([]);
               setSelDim(null);
             }}
-          >
-            Xoá đo ({userDims.length})
-          </button>
+          />
         )}
         <span className="canvas-tools-sep" />
-        <button title="Đưa lên trên cùng (Ctrl+Shift+])" disabled={!selectedIds.length} onClick={() => stack('top')}>
-          ⤒
-        </button>
-        <button title="Đưa lên một lớp (Ctrl+])" disabled={!selectedIds.length} onClick={() => stack('up')}>
-          ↑ Lớp trên
-        </button>
-        <button title="Đưa xuống một lớp (Ctrl+[)" disabled={!selectedIds.length} onClick={() => stack('down')}>
-          ↓ Lớp dưới
-        </button>
-        <button title="Đưa xuống dưới cùng (Ctrl+Shift+[)" disabled={!selectedIds.length} onClick={() => stack('bottom')}>
-          ⤓
-        </button>
+        <IconButton icon="toTop" label="Lên trên cùng (Ctrl+Shift+])" tip="Đưa thiết bị đang chọn lên lớp trên cùng" disabled={!selectedIds.length} onClick={() => stack('top')} />
+        <IconButton icon="up" label="Lên một lớp (Ctrl+])" tip="Đưa thiết bị đang chọn lên một lớp" disabled={!selectedIds.length} onClick={() => stack('up')} />
+        <IconButton icon="down" label="Xuống một lớp (Ctrl+[)" tip="Đưa thiết bị đang chọn xuống một lớp" disabled={!selectedIds.length} onClick={() => stack('down')} />
+        <IconButton icon="toBottom" label="Xuống dưới cùng (Ctrl+Shift+[)" tip="Đưa thiết bị đang chọn xuống lớp dưới cùng" disabled={!selectedIds.length} onClick={() => stack('bottom')} />
       </div>
       <div className="canvas-hint">
         {measureHint && !note
