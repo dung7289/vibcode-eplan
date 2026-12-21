@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
-import { Ellipse, Group, Line, Rect, Text } from 'react-konva';
+import { Ellipse, Group, Line, Rect } from 'react-konva';
 import type Konva from 'konva';
 import type { DeviceDef, DeviceInstance, PartGraphic } from '../types';
 import { deviceSize, plcModuleLabel } from '../data/deviceLibrary';
 import { DeviceShapeRenderer, softColor } from './DeviceShapeRenderer';
+import { UprightText } from './SymbolShapeRenderer';
 import { PartGraphicShape } from './PartGraphicShape';
 
 interface Props {
@@ -95,10 +96,11 @@ export function DeviceNode(props: Props) {
         <Body def={def} device={device} w={w} h={h} pxPerMm={pxPerMm} stroke={stroke} selected={selected} />
       )}
       {hasTag && device.tag && (
-        <Text text={device.tag} x={-w} y={h + 3} width={w * 3} align="center" fontSize={labelFontSize} fontStyle="bold" fill={tagColor} />
+        <UprightText turn={device.rotation} text={device.tag} x={-w} y={h + 3} width={w * 3} align="center" fontSize={labelFontSize} fontStyle="bold" fill={tagColor} />
       )}
       {hasTag && (device.name || device.spec) && (
-        <Text
+        <UprightText
+          turn={device.rotation}
           text={device.name || device.spec}
           x={-2}
           y={h + 3 + labelFontSize + 2}
@@ -110,7 +112,7 @@ export function DeviceNode(props: Props) {
         />
       )}
       {!hasTag && def.body === 'duct' && device.spec && (
-        <Text text={device.spec} x={0} y={0} width={w} height={h} align="center" verticalAlign="middle" fontSize={Math.min(12, Math.min(w, h) * 0.4)} fill="#4b5563" listening={false} />
+        <UprightText turn={device.rotation} text={device.spec} x={0} y={0} width={w} height={h} align="center" verticalAlign="middle" fontSize={Math.min(12, Math.min(w, h) * 0.4)} fill="#4b5563" listening={false} />
       )}
       {def.resizable && single && onResize && (
         <Rect
@@ -188,7 +190,7 @@ function Body({
       return (
         <>
           <Rect width={w} height={h} fill={hitFill} stroke={selected ? '#2563eb' : undefined} strokeWidth={1} dash={[4, 3]} />
-          <Text text={device.spec || 'Ghi chú'} width={w} height={h} verticalAlign="middle" fontSize={Math.max(6, h * 0.6)} fill={OUTLINE} wrap="none" />
+          <UprightText turn={device.rotation} text={device.spec || 'Ghi chú'} width={w} height={h} verticalAlign="middle" fontSize={Math.max(6, h * 0.6)} fill={OUTLINE} wrap="none" />
         </>
       );
     case 'duct':
@@ -200,7 +202,7 @@ function Body({
         <>
           {/* Pale fill and details: the layout prints light, outlines stay sharp. */}
           <Rect width={w} height={h} fill={softColor(def.color)} stroke={stroke} strokeWidth={sw} cornerRadius={Math.min(w, h) * 0.06} />
-          <DeviceShapeRenderer shapes={def.type === 'plc' ? plcShapes(def.draw, device) : def.draw} w={w} h={h} soft />
+          <DeviceShapeRenderer shapes={def.type === 'plc' ? plcShapes(def.draw, device) : def.draw} w={w} h={h} soft turn={device.rotation} />
         </>
       );
   }

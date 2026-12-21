@@ -3,7 +3,7 @@ import { Circle, Group, Line, Rect, Text } from 'react-konva';
 import type Konva from 'konva';
 import type { Pin, SymbolDef, SymbolInstance } from '../types';
 import type { MirrorRow, Place, PotentialInfo } from '../crossRef';
-import { SymbolShapeRenderer } from './SymbolShapeRenderer';
+import { SymbolShapeRenderer, UprightText } from './SymbolShapeRenderer';
 import { getPinLabel } from '../geometry';
 import { useStore } from '../store';
 import { linkedCardPoint } from '../plcAddress';
@@ -430,9 +430,10 @@ export function SymbolNode({
         ) : (
           <Circle x={cx} y={cy} radius={Math.min(cx, cy)} fill="rgba(0,0,0,0)" />
         )}
-        <SymbolShapeRenderer shapes={def.draw} stroke={ink} />
+        <SymbolShapeRenderer shapes={def.draw} stroke={ink} turn={symbol.rotation} />
         {def.specInside && symbol.spec && (
-          <Text
+          <UprightText
+            turn={symbol.rotation}
             x={def.specInside.x}
             y={def.specInside.y}
             width={def.specInside.width}
@@ -445,11 +446,12 @@ export function SymbolNode({
         )}
         {def.plcPoint && def.specInside && plcDesc && (
           // Card point description (DQ a.1) on the row above the address.
-          <Text x={0} y={def.specInside.y - 11} width={def.width} align="center" text={plcDesc} fontSize={9} fontFamily="Arial" fill={ink} />
+          <UprightText turn={symbol.rotation} x={0} y={def.specInside.y - 11} width={def.width} align="center" text={plcDesc} fontSize={9} fontFamily="Arial" fill={ink} />
         )}
         {def.plcPoint && def.specInside && plcNote && (
           // Function text (ÁP LỰC THẤP) on the row below the address.
-          <Text
+          <UprightText
+            turn={symbol.rotation}
             x={2}
             y={def.specInside.y + 12}
             width={def.width - 4}
@@ -464,7 +466,8 @@ export function SymbolNode({
         )}
         {edgePoint && symbol.address && (
           // PLC address under the number (top edge) / above it (bottom edge).
-          <Text
+          <UprightText
+            turn={symbol.rotation}
             x={cx + 6}
             y={dir === 'D' ? -4 : 13}
             text={symbol.address}
@@ -475,7 +478,8 @@ export function SymbolNode({
         )}
         {edgePoint && symbol.note && (
           // Function text typed by the user ("TỪ XA"), a column beside the description.
-          <Text
+          <UprightText
+            turn={symbol.rotation}
             x={cx + 8}
             y={dir === 'D' ? -8 : 25 + 200}
             width={200}
@@ -490,7 +494,8 @@ export function SymbolNode({
         )}
         {def.devicePoint && symbol.funcText && (
           // Function text (DI a.0, L+) runs from the point into the black box, read bottom-up.
-          <Text
+          <UprightText
+            turn={symbol.rotation}
             x={cx - 4.5}
             // Top edge: the text ends at the point; bottom edge: it starts at the point.
             y={def.pins[0]?.dir === 'D' ? cy - 3 : cy + 3 + 200}
@@ -507,7 +512,7 @@ export function SymbolNode({
           // A linked PLC point shows the card's terminal number (4) at its first pin.
           const label = linked && pin.id === def.pins[0].id ? linked.spec : getPinLabel(symbol, def, pin.id);
           if (!label) return null;
-          return <Text key={`l-${pin.id}`} {...pinLabelProps(pin, def)} text={label} fontSize={8} fontFamily="Arial" fill={ink} />;
+          return <UprightText turn={symbol.rotation} key={`l-${pin.id}`} {...pinLabelProps(pin, def)} text={label} fontSize={8} fontFamily="Arial" fill={ink} />;
         })}
         {def.pins.map((pin) => {
           const key = `${symbol.id}:${pin.id}`;

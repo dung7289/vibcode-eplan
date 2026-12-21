@@ -1,4 +1,5 @@
-import { Circle, Line, Rect, Text } from 'react-konva';
+import { Circle, Line, Rect } from 'react-konva';
+import { UprightText } from './SymbolShapeRenderer';
 import type { DeviceShape } from '../types';
 
 /**
@@ -20,7 +21,7 @@ export function softColor(color: string | undefined, amount = 0.6): string | und
 }
 
 /** Renders device detail shapes whose coordinates are in percent of the footprint's w/h. `soft`: pale colours. */
-export function DeviceShapeRenderer({ shapes, w, h, soft }: { shapes: DeviceShape[]; w: number; h: number; soft?: boolean }) {
+export function DeviceShapeRenderer({ shapes, w, h, soft, turn = 0 }: { shapes: DeviceShape[]; w: number; h: number; soft?: boolean; turn?: number }) {
   const minDim = Math.min(w, h);
   const tone = (c: string | undefined) => (soft ? softColor(c) : c);
   return (
@@ -64,8 +65,9 @@ export function DeviceShapeRenderer({ shapes, w, h, soft }: { shapes: DeviceShap
           );
         }
         return (
-          <Text
+          <UprightText
             key={i}
+            turn={turn}
             x={(shape.xPct / 100) * w}
             y={(shape.yPct / 100) * h}
             text={shape.text}

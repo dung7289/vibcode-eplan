@@ -28,6 +28,7 @@ const SHORTCUTS: { title: string; rows: Row[] }[] = [
       ['Delete', 'Xóa hình / dây / kích thước đang chọn'],
       ['Phím mũi tên', 'Dịch vùng chọn 1 ô lưới (layout: 1 mm)'],
       ['Shift + mũi tên', 'Dịch 5 ô lưới (layout: 10 mm)'],
+      ['Tab', 'Xoay 90° thiết bị đang chọn, hoặc ký hiệu đang cầm để đặt'],
     ],
   },
   {

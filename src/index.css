@@ -424,6 +424,30 @@ input {
   overflow-y: auto;
 }
 
+/* Wiring view: connection / interruption points above the properties, both in one column. */
+.props-column {
+  width: var(--w-props, 240px);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-bg);
+  border-left: 1px solid var(--border);
+  min-height: 0;
+}
+
+.props-column > .properties {
+  width: auto;
+  flex: 1;
+  min-height: 0;
+  border-left: none;
+}
+
+.quick-symbols {
+  flex-shrink: 0;
+  padding: 10px 12px 2px;
+  border-bottom: 1px solid var(--border);
+}
+
 .properties h3 {
   margin: 0 0 10px;
   font-size: 13px;

@@ -180,6 +180,71 @@ function surgeArrester(poles: number): SymbolDef {
   };
 }
 
+/**
+ * Box device (relay module, meter, VFD control terminals…): pins along the top and bottom
+ * on 20 px stubs, a short mark in the top-left corner and the spec written inside.
+ */
+function box(o: {
+  type: string;
+  label: string;
+  category: string;
+  top: string[];
+  bottom: string[];
+  corner: string;
+  extra?: SymbolShape[];
+  tagPrefix: string;
+  defaultSpec: string;
+}): SymbolDef {
+  const width = (Math.max(o.top.length, o.bottom.length) + 1) * G;
+  const height = 5 * G;
+  const pins: Pin[] = [
+    ...o.top.map((label, i) => ({ id: `t${i + 1}`, x: (i + 1) * G, y: 0, label })),
+    ...o.bottom.map((label, i) => ({ id: `b${i + 1}`, x: (i + 1) * G, y: height, label })),
+  ];
+  return {
+    type: o.type,
+    label: o.label,
+    category: o.category,
+    width,
+    height,
+    pins,
+    draw: [
+      ...o.top.map((_, i) => line((i + 1) * G, 0, (i + 1) * G, G)),
+      ...o.bottom.map((_, i) => line((i + 1) * G, height - G, (i + 1) * G, height)),
+      { kind: 'rect', x: 0, y: G, width, height: 3 * G },
+      text(3, G + 2, o.corner, 8, { bold: true }),
+      ...(o.extra ?? []),
+    ],
+    tagPrefix: o.tagPrefix,
+    defaultSpec: o.defaultSpec,
+    specInside: { x: 0, y: 2.4 * G, width, align: 'center' },
+  };
+}
+
+/** Two-wire 4-20 mA transmitter: IEC instrument circle with its letter code (PT, LT, FT). */
+function transmitter(type: string, label: string, letters: string, defaultSpec: string): SymbolDef {
+  const c = { cx: 30, cy: 52, r: 18 };
+  return {
+    type,
+    label,
+    category: 'Đo lường',
+    width: 60,
+    height: 80,
+    pins: [
+      { id: 'p1', x: 20, y: 0, label: '+' },
+      { id: 'p2', x: 40, y: 0, label: '-' },
+    ],
+    draw: [
+      line(20, 0, 20, circleTop(20, c.cx, c.cy, c.r)),
+      line(40, 0, 40, circleTop(40, c.cx, c.cy, c.r)),
+      { kind: 'circle', x: c.cx, y: c.cy, radius: c.r },
+      text(c.cx - 18, c.cy - 6, letters, 11, { width: 36, align: 'center', bold: true }),
+    ],
+    tagPrefix: 'B',
+    defaultSpec,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Library
 // ---------------------------------------------------------------------------
@@ -1061,6 +1126,224 @@ export const SYMBOL_LIBRARY: SymbolDef[] = [
     tagPrefix: 'A',
     defaultSpec: 'TÊN THIẾT BỊ',
     specInside: { x: 0, y: 35, width: 100, align: 'center' },
+  },
+
+  // ---------------- Thiết bị hay dùng (trạm nước) ----------------
+  // Box devices: pins on stubs 20 px long above / below a box, spec written inside.
+  box({
+    type: 'vfd_control',
+    label: 'Biến tần - cổng điều khiển (DI, AI/AO, rơ le)',
+    category: 'Động cơ & nguồn',
+    top: ['+24V', 'DI1', 'DI2', 'DI3', 'DI4', 'COM'],
+    bottom: ['AI+', 'AI-', 'AO+', 'AO-', 'RLA', 'RLC', 'RLB'],
+    corner: 'VFD',
+    tagPrefix: 'T',
+    defaultSpec: 'G120C / ATV630',
+  }),
+  box({
+    type: 'level_relay',
+    label: 'Rơ le mực nước (Omron 61F)',
+    category: 'Khởi động từ & rơ le',
+    top: ['A1', 'A2', 'E1', 'E2', 'E3'],
+    bottom: ['COM', 'NO', 'NC'],
+    corner: 'LC',
+    tagPrefix: 'K',
+    defaultSpec: '61F-GP-N',
+  }),
+  box({
+    type: 'phase_relay',
+    label: 'Rơ le bảo vệ pha (mất pha, đảo pha)',
+    category: 'Khởi động từ & rơ le',
+    top: ['L1', 'L2', 'L3', 'N'],
+    bottom: ['11', '12', '14'],
+    corner: '3~',
+    tagPrefix: 'F',
+    defaultSpec: 'BẢO VỆ PHA',
+  }),
+  box({
+    type: 'motor_valve',
+    label: 'Van điện (lệnh mở OP / đóng CL, phản hồi OPD / CLD)',
+    category: 'Động cơ & nguồn',
+    top: ['L', 'N', 'PE', 'OP', 'CL', 'COM'],
+    bottom: ['OPD', 'CLD', 'COM'],
+    corner: 'VAN',
+    extra: [
+      // valve body (bow tie) with the actuator stem, right-hand end of the box
+      { kind: 'line', points: [110, 62, 134, 74, 134, 62, 110, 74], closed: true },
+      line(122, 68, 122, 52),
+      { kind: 'circle', x: 122, y: 44, radius: 8 },
+      text(114, 39, 'M', 9, { width: 16, align: 'center' }),
+    ],
+    tagPrefix: 'Y',
+    defaultSpec: 'AUMA / KOSA',
+  }),
+  box({
+    type: 'power_meter',
+    label: 'Đồng hồ đa năng (V, A, kWh, RS485)',
+    category: 'Đo lường',
+    top: ['V1', 'V2', 'V3', 'VN', 'I1+', 'I1-', 'I2+', 'I2-', 'I3+', 'I3-'],
+    bottom: ['L', 'N', 'D+', 'D-', 'GND'],
+    corner: 'kWh',
+    tagPrefix: 'P',
+    defaultSpec: 'EEM-MA770',
+  }),
+  transmitter('pressure_transmitter', 'Cảm biến áp suất 4-20mA (2 dây)', 'PT', '0-10 bar'),
+  transmitter('level_transmitter', 'Cảm biến mức 4-20mA (2 dây)', 'LT', '0-5 m'),
+  transmitter('flow_transmitter', 'Đồng hồ lưu lượng 4-20mA', 'FT', 'DN100'),
+  {
+    // Three electrodes of a conductive level relay hanging into the tank (E1 high … E3 common)
+    type: 'level_probe',
+    label: 'Điện cực mức nước (E1, E2, E3)',
+    category: 'Đo lường',
+    width: 80,
+    height: 100,
+    pins: [
+      { id: 'e1', x: 20, y: 0, label: 'E1' },
+      { id: 'e2', x: 40, y: 0, label: 'E2' },
+      { id: 'e3', x: 60, y: 0, label: 'E3' },
+    ],
+    draw: [
+      line(20, 0, 20, 50),
+      line(40, 0, 40, 70),
+      line(60, 0, 60, 90),
+      { kind: 'rect', x: 17, y: 44, width: 6, height: 6, fill: true },
+      { kind: 'rect', x: 37, y: 64, width: 6, height: 6, fill: true },
+      { kind: 'rect', x: 57, y: 84, width: 6, height: 6, fill: true },
+      line(4, 20, 4, 96, 76, 96, 76, 20),
+      dashed(4, 58, 76, 58),
+    ],
+    tagPrefix: 'B',
+    defaultSpec: 'ĐIỆN CỰC',
+  },
+  {
+    // Socket outlet: L, N and PE into a socket cup
+    type: 'socket',
+    label: 'Ổ cắm',
+    category: 'Động cơ & nguồn',
+    width: 80,
+    height: 60,
+    pins: [
+      { id: 'l', x: 20, y: 0, label: 'L' },
+      { id: 'n', x: 40, y: 0, label: 'N' },
+      { id: 'pe', x: 60, y: 0, label: 'PE' },
+    ],
+    draw: [
+      line(20, 0, 20, circleTop(20, 40, 48, 22)),
+      line(40, 0, 40, 26),
+      line(60, 0, 60, circleTop(60, 40, 48, 22)),
+      arc(40, 48, 22, 180, 360, 16),
+      line(18, 48, 62, 48),
+    ],
+    tagPrefix: 'X',
+    defaultSpec: 'Ổ CẮM 16A',
+  },
+  {
+    // IEC horn: sounder body with a flared mouth
+    type: 'horn',
+    label: 'Còi báo',
+    category: 'Nút nhấn & đèn báo',
+    width: 40,
+    height: 60,
+    pins: [
+      { id: 'p1', x: 20, y: 0, label: 'X1' },
+      { id: 'p2', x: 20, y: 60, label: 'X2' },
+    ],
+    draw: [
+      line(20, 0, 20, 16),
+      { kind: 'rect', x: 14, y: 16, width: 12, height: 10 },
+      { kind: 'line', points: [14, 26, 5, 42, 35, 42, 26, 26], closed: true },
+      line(20, 42, 20, 60),
+    ],
+    tagPrefix: 'H',
+    defaultSpec: 'CÒI',
+  },
+  {
+    // Cabinet fan: a circle with a two-blade impeller
+    type: 'cabinet_fan',
+    label: 'Quạt hút tủ',
+    category: 'Động cơ & nguồn',
+    width: 60,
+    height: 80,
+    pins: [
+      { id: 'l', x: 20, y: 0, label: 'L' },
+      { id: 'n', x: 40, y: 0, label: 'N' },
+    ],
+    draw: [
+      line(20, 0, 20, circleTop(20, 30, 50, 22)),
+      line(40, 0, 40, circleTop(40, 30, 50, 22)),
+      { kind: 'circle', x: 30, y: 50, radius: 22 },
+      { kind: 'circle', x: 30, y: 41, radius: 7 },
+      { kind: 'circle', x: 30, y: 59, radius: 7 },
+      { kind: 'circle', x: 30, y: 50, radius: 2, fill: true },
+    ],
+    tagPrefix: 'E',
+    defaultSpec: 'Fan 220VAC',
+  },
+  {
+    // Cabinet light: a lamp tube with end caps
+    type: 'cabinet_light',
+    label: 'Đèn chiếu sáng tủ (LED)',
+    category: 'Động cơ & nguồn',
+    width: 80,
+    height: 60,
+    pins: [
+      { id: 'l', x: 20, y: 0, label: 'L' },
+      { id: 'n', x: 60, y: 0, label: 'N' },
+    ],
+    draw: [
+      line(20, 0, 20, 30),
+      line(60, 0, 60, 30),
+      { kind: 'rect', x: 10, y: 30, width: 60, height: 10 },
+      line(6, 24, 6, 46),
+      line(74, 24, 74, 46),
+    ],
+    tagPrefix: 'E',
+    defaultSpec: 'LED-T5',
+  },
+  {
+    // IEC position switch: contact worked by a cam (wedge on the blade)
+    type: 'limit_switch_no',
+    label: 'Công tắc hành trình / cửa tủ (NO)',
+    category: 'Nút nhấn & đèn báo',
+    width: 40,
+    height: 60,
+    pins: contactPins('13', '14'),
+    draw: [...NO_CONTACT, { kind: 'line', points: [14, 30, 5, 25, 5, 35], closed: true }],
+    tagPrefix: 'S',
+    defaultSpec: 'Limit Switch',
+  },
+  {
+    type: 'limit_switch_nc',
+    label: 'Công tắc hành trình / cửa tủ (NC)',
+    category: 'Nút nhấn & đèn báo',
+    width: 40,
+    height: 60,
+    pins: contactPins('11', '12'),
+    draw: [...NC_CONTACT, { kind: 'line', points: [24, 30, 12, 25, 12, 35], closed: true }],
+    tagPrefix: 'S',
+    defaultSpec: 'Limit Switch',
+  },
+  {
+    // Potentiometer: resistor with a wiper arrow, wiper (2) on the right
+    type: 'potentiometer',
+    label: 'Biến trở (chiết áp)',
+    category: 'Nút nhấn & đèn báo',
+    width: 40,
+    height: 60,
+    pins: [
+      { id: 'p1', x: 20, y: 0, label: '1' },
+      { id: 'p2', x: 40, y: 30, label: '2', dir: 'R' },
+      { id: 'p3', x: 20, y: 60, label: '3' },
+    ],
+    draw: [
+      line(20, 0, 20, 14),
+      { kind: 'rect', x: 14, y: 14, width: 12, height: 32 },
+      line(20, 46, 20, 60),
+      line(40, 30, 30, 30),
+      { kind: 'line', points: [27, 30, 33, 27, 33, 33], closed: true, fill: true },
+    ],
+    tagPrefix: 'R',
+    defaultSpec: '10kΩ',
   },
 
   ...BLACK_BOX_SYMBOLS,

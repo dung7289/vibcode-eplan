@@ -116,6 +116,7 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
   const [saveMacro, setSaveMacro] = useState(false);
   /** Symbol picked in the palette for "click to place", and where its preview follows the pointer. */
   const placing = usePlacing((s) => s.type);
+  const placingRot = usePlacing((s) => s.rotation);
   const placingDef = placing ? SYMBOL_BY_TYPE[placing] : undefined;
   const [ghostAt, setGhostAt] = useState<{ x: number; y: number } | null>(null);
 
@@ -129,6 +130,7 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
   const pendingWire = useStore((s) => s.pendingWire);
   const addSymbol = useStore((s) => s.addSymbol);
   const moveSymbols = useStore((s) => s.moveSymbols);
+  const rotateSymbols = useStore((s) => s.rotateSymbols);
   const updateSymbol = useStore((s) => s.updateSymbol);
   const removeSymbols = useStore((s) => s.removeSymbols);
   const removeWire = useStore((s) => s.removeWire);
@@ -374,6 +376,17 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
         else select(null);
         return;
       }
+      if (e.key === 'Tab' && !ctrl && !e.altKey) {
+        // Tab: turn the symbol on the pointer, or the selected symbols, 90°.
+        if (usePlacing.getState().type) {
+          e.preventDefault();
+          usePlacing.getState().rotate();
+        } else if (selectedIds.length) {
+          e.preventDefault();
+          rotateSymbols(sheet.id, selectedIds);
+        }
+        return;
+      }
       if (ctrl && key === 'a') {
         e.preventDefault();
         selectMany(sheet.symbols.map((s) => s.id));
@@ -412,6 +425,7 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
     removeSymbols,
     removeWire,
     moveSymbols,
+    rotateSymbols,
     cancelWire,
     copySelection,
     paste,
@@ -459,22 +473,23 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
         return;
       }
     }
-    const snapped = snapSymbolPosition(def, 0, pos.x - def.width / 2, pos.y - def.height / 2, GRID_SIZE);
-    addSymbol(sheet.id, type, snapped.x, snapped.y);
+    const rot = usePlacing.getState().type === type ? usePlacing.getState().rotation : 0;
+    const snapped = snapSymbolPosition(def, rot, pos.x - def.width / 2, pos.y - def.height / 2, GRID_SIZE);
+    addSymbol(sheet.id, type, snapped.x, snapped.y, rot);
   }
   const ghost =
     placingDef && ghostAt
-      ? snapSymbolPosition(placingDef, 0, ghostAt.x - placingDef.width / 2, ghostAt.y - placingDef.height / 2, GRID_SIZE)
+      ? snapSymbolPosition(placingDef, placingRot, ghostAt.x - placingDef.width / 2, ghostAt.y - placingDef.height / 2, GRID_SIZE)
       : null;
 
   let hint = '';
   if (terminalRow)
     hint = `Cầu đấu hàng loạt: kéo một đường cắt qua các dây (từ chỗ trống) · dải ${rowTemplate?.tag || '-X1'}${rowTemplate ? ' (theo cầu đấu đang chọn)' : ''} · Esc để thoát`;
   else if (placingDef)
-    hint = `Đang đặt "${placingDef.label}": bấm lên bản vẽ để đặt, bấm tiếp để đặt thêm · Esc hoặc chuột phải để thôi`;
+    hint = `Đang đặt "${placingDef.label}": bấm lên bản vẽ để đặt, bấm tiếp để đặt thêm · Tab xoay 90° · Esc hoặc chuột phải để thôi`;
   else if (pendingWire) hint = 'Đang nối dây: bấm vào chân đích (tự bắt điểm gần nhất) · Esc để hủy';
   else if (selectedIds.length > 1)
-    hint = `Đã chọn ${selectedIds.length} thiết bị · kéo để di chuyển cả nhóm · phím mũi tên · Ctrl+C / Ctrl+V / Ctrl+D · Delete`;
+    hint = `Đã chọn ${selectedIds.length} thiết bị · kéo để di chuyển cả nhóm · phím mũi tên · Tab xoay 90° · Ctrl+C / Ctrl+V / Ctrl+D · Delete`;
 
   return (
     <div
@@ -762,7 +777,7 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
         {placingDef && ghost && (
           <Layer listening={false} opacity={0.45}>
             <SymbolNode
-              symbol={{ id: 'placing-ghost', type: placingDef.type, x: ghost.x, y: ghost.y, rotation: 0, tag: '', spec: '' }}
+              symbol={{ id: 'placing-ghost', type: placingDef.type, x: ghost.x, y: ghost.y, rotation: placingRot, tag: '', spec: '' }}
               def={placingDef}
               contactImageY={geom.contactImageY}
               selected={false}

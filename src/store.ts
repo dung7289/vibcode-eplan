@@ -111,7 +111,7 @@ interface Store {
   deleteSheet: (kind: 'schematic' | 'panel', id: string) => void;
   duplicatePanel: (id: string) => void;
 
-  addSymbol: (sheetId: string, type: string, x: number, y: number) => void;
+  addSymbol: (sheetId: string, type: string, x: number, y: number, rotation?: number) => void;
   /** Put ready-made symbols (an imported macro) on a page, keeping their tags unless taken; selects them. */
   insertSymbols: (sheetId: string, symbols: Omit<SymbolInstance, 'id'>[]) => void;
   /**
@@ -121,6 +121,8 @@ interface Store {
   insertTerminals: (sheetId: string, placements: TerminalPlacement[], tag?: string) => void;
   moveSymbols: (sheetId: string, ids: string[], dx: number, dy: number) => void;
   updateSymbol: (sheetId: string, id: string, patch: Partial<SymbolInstance>) => void;
+  /** Turns each symbol 90° clockwise about its own centre (one undo step). */
+  rotateSymbols: (sheetId: string, ids: string[]) => void;
   /** PLC card: number again the address of its points from these start bytes (I8.0 → 8). */
   readdressBox: (sheetId: string, boxId: string, starts: Partial<PlcStarts>) => void;
   removeSymbols: (sheetId: string, ids: string[]) => void;
@@ -147,6 +149,8 @@ interface Store {
   addDevice: (panelId: string, type: string, xMm: number, yMm: number) => void;
   moveDevices: (panelId: string, ids: string[], dxMm: number, dyMm: number) => void;
   updateDevice: (panelId: string, id: string, patch: Partial<DeviceInstance>) => void;
+  /** Turns each device 90° (one undo step). */
+  rotateDevices: (panelId: string, ids: string[]) => void;
   removeDevices: (panelId: string, ids: string[]) => void;
   /**
    * Tick / untick "mounted on the door" for layout devices (any sheet): a device that ends up on the
@@ -600,7 +604,7 @@ export const useStore = create<Store>((set) => ({
       };
     }),
 
-  addSymbol: (sheetId, type, x, y) =>
+  addSymbol: (sheetId, type, x, y, rotation = 0) =>
     set((s) => {
       const def = SYMBOL_BY_TYPE[type];
       if (!def) return {};
@@ -608,7 +612,7 @@ export const useStore = create<Store>((set) => ({
       const namer = createSymbolNamer(s.project);
       const tag = namer.tag(def, page, x + def.width / 2);
       const spec = namer.spec(def, tag);
-      const instance: SymbolInstance = { id: uuid(), type, x, y, rotation: 0, tag, spec };
+      const instance: SymbolInstance = { id: uuid(), type, x, y, rotation, tag, spec };
       // A connection point dropped on a black box becomes the next point of that device.
       return changeSheet(s, sheetId, (sh) => ({ ...sh, symbols: assignBoxes(s.project, [...sh.symbols, instance], [instance.id]) }));
     }),
@@ -725,6 +729,16 @@ export const useStore = create<Store>((set) => ({
         return { ...sh, symbols: symbols.map((sym) => (sym.id === id ? { ...sym, ...patch } : sym)) };
       }),
     ),
+
+  rotateSymbols: (sheetId, ids) =>
+    set((s) => {
+      if (!ids.length) return {};
+      const turn = new Set(ids);
+      return changeSheet(s, sheetId, (sh) => ({
+        ...sh,
+        symbols: sh.symbols.map((sym) => (turn.has(sym.id) ? { ...sym, rotation: (sym.rotation + 90) % 360 } : sym)),
+      }));
+    }),
 
   readdressBox: (sheetId, boxId, starts) =>
     set((s) =>
@@ -986,6 +1000,16 @@ export const useStore = create<Store>((set) => ({
 
   updateDevice: (panelId, id, patch) =>
     set((s) => changePanel(s, panelId, (p) => ({ ...p, devices: p.devices.map((d) => (d.id === id ? { ...d, ...patch } : d)) }))),
+
+  rotateDevices: (panelId, ids) =>
+    set((s) => {
+      if (!ids.length) return {};
+      const turn = new Set(ids);
+      return changePanel(s, panelId, (p) => ({
+        ...p,
+        devices: p.devices.map((d) => (turn.has(d.id) ? { ...d, rotation: (d.rotation + 90) % 360 } : d)),
+      }));
+    }),
 
   setOnDoor: (ids, onDoor, follow) =>
     set((s) => {

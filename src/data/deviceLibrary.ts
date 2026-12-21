@@ -151,6 +151,67 @@ const INDICATOR_LAMP_SHAPES: DeviceShape[] = [
   { kind: 'circle', xPct: 50, yPct: 50, rPct: 34 },
 ];
 
+const FAN_SHAPES: DeviceShape[] = (() => {
+  const shapes: DeviceShape[] = [
+    { kind: 'rect', xPct: 6, yPct: 6, wPct: 88, hPct: 88, fill: '#e5e7eb', radiusPct: 6 },
+    { kind: 'circle', xPct: 50, yPct: 50, rPct: 40, fill: '#9ca3af' },
+  ];
+  for (let y = 22; y <= 78; y += 8) shapes.push({ kind: 'line', pointsPct: [14, y, 86, y], stroke: '#4b5563' });
+  shapes.push({ kind: 'circle', xPct: 50, yPct: 50, rPct: 8, fill: '#374151' });
+  return shapes;
+})();
+
+const HORN_SHAPES: DeviceShape[] = [
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 46, fill: '#2b2b2b' },
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 32, fill: '#555' },
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 18, fill: '#2b2b2b' },
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 6, fill: '#888' },
+];
+
+const LIGHT_SHAPES: DeviceShape[] = [
+  { kind: 'rect', xPct: 2, yPct: 20, wPct: 96, hPct: 60, fill: '#fefce8', radiusPct: 30 },
+  { kind: 'rect', xPct: 0, yPct: 10, wPct: 4, hPct: 80, fill: '#6b7280' },
+  { kind: 'rect', xPct: 96, yPct: 10, wPct: 4, hPct: 80, fill: '#6b7280' },
+];
+
+const DOOR_SWITCH_SHAPES: DeviceShape[] = [
+  { kind: 'rect', xPct: 30, yPct: 0, wPct: 40, hPct: 25, fill: '#9ca3af', radiusPct: 20 },
+  { kind: 'rect', xPct: 10, yPct: 25, wPct: 80, hPct: 70, fill: 'rgba(0,0,0,0.15)' },
+  ...terminalRow(85, 2),
+];
+
+const SOCKET_SHAPES: DeviceShape[] = [
+  ...terminalRow(4, 2),
+  { kind: 'rect', xPct: 15, yPct: 25, wPct: 70, hPct: 50, fill: '#f4f4f4', radiusPct: 15 },
+  { kind: 'circle', xPct: 38, yPct: 50, rPct: 6, fill: '#2b2b2b' },
+  { kind: 'circle', xPct: 62, yPct: 50, rPct: 6, fill: '#2b2b2b' },
+];
+
+const MONITOR_RELAY_SHAPES: DeviceShape[] = [
+  ...terminalRow(4, 3),
+  { kind: 'rect', xPct: 15, yPct: 22, wPct: 70, hPct: 20, fill: 'rgba(255,255,255,0.6)' },
+  { kind: 'circle', xPct: 30, yPct: 52, rPct: 6, fill: '#4ade80' },
+  { kind: 'circle', xPct: 70, yPct: 52, rPct: 6, fill: '#f97316' },
+  { kind: 'circle', xPct: 50, yPct: 68, rPct: 10, fill: '#e5e7eb' },
+  ...terminalRow(89, 3),
+];
+
+const POWER_METER_SHAPES: DeviceShape[] = [
+  { kind: 'rect', xPct: 6, yPct: 6, wPct: 88, hPct: 88, fill: '#1f2937' },
+  { kind: 'rect', xPct: 14, yPct: 14, wPct: 72, hPct: 46, fill: '#a7f3d0' },
+  { kind: 'text', xPct: 22, yPct: 28, text: '380.0V', fontSizePct: 14 },
+  { kind: 'rect', xPct: 18, yPct: 70, wPct: 12, hPct: 10, fill: '#9ca3af' },
+  { kind: 'rect', xPct: 36, yPct: 70, wPct: 12, hPct: 10, fill: '#9ca3af' },
+  { kind: 'rect', xPct: 54, yPct: 70, wPct: 12, hPct: 10, fill: '#9ca3af' },
+  { kind: 'rect', xPct: 72, yPct: 70, wPct: 12, hPct: 10, fill: '#9ca3af' },
+];
+
+const KNOB_SHAPES: DeviceShape[] = [
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 46, fill: '#2b2b2b' },
+  { kind: 'circle', xPct: 50, yPct: 50, rPct: 30, fill: '#4b5563' },
+  { kind: 'line', pointsPct: [50, 50, 50, 22], stroke: '#f4f4f4' },
+];
+
 export const DEVICE_LIBRARY: DeviceDef[] = [
   { type: 'mccb_small', label: 'MCCB nhỏ (≤100A)', category: 'Bảo vệ', tagPrefix: 'Q', widthMm: 75, heightMm: 130, color: '#5b7fb5', draw: MCCB_SHAPES },
   { type: 'mccb_large', label: 'MCCB lớn (>100A)', category: 'Bảo vệ', tagPrefix: 'Q', widthMm: 140, heightMm: 210, color: '#43628f', draw: MCCB_SHAPES },
@@ -175,6 +236,15 @@ export const DEVICE_LIBRARY: DeviceDef[] = [
   { type: 'current_transformer', label: 'Biến dòng (CT)', category: 'Nguồn', tagPrefix: 'T', widthMm: 60, heightMm: 60, color: '#6b7280', draw: CT_SHAPES },
   { type: 'soft_starter', label: 'Khởi động mềm', category: 'Nguồn', tagPrefix: 'U', widthMm: 100, heightMm: 150, color: '#8e5fb0', draw: VFD_SHAPES },
   { type: 'transformer', label: 'Biến áp', category: 'Nguồn', tagPrefix: 'T', widthMm: 100, heightMm: 90, color: '#8c6d4f', draw: TRANSFORMER_SHAPES },
+  { type: 'level_relay', label: 'Rơ le mực nước (61F)', category: 'Điều khiển', tagPrefix: 'K', widthMm: 38, heightMm: 80, color: '#5f8fb0', draw: RELAY_SHAPES },
+  { type: 'phase_relay', label: 'Rơ le bảo vệ pha', category: 'Bảo vệ', tagPrefix: 'F', widthMm: 23, heightMm: 90, color: '#6a7fb0', draw: MONITOR_RELAY_SHAPES },
+  { type: 'socket_din', label: 'Ổ cắm gắn DIN', category: 'Phụ kiện tủ', tagPrefix: 'X', widthMm: 45, heightMm: 80, color: '#d4d4d4', draw: SOCKET_SHAPES },
+  { type: 'cabinet_fan', label: 'Quạt hút tủ', category: 'Phụ kiện tủ', tagPrefix: 'E', widthMm: 120, heightMm: 120, color: '#9ca3af', draw: FAN_SHAPES },
+  { type: 'cabinet_light', label: 'Đèn tủ LED', category: 'Phụ kiện tủ', tagPrefix: 'E', widthMm: 300, heightMm: 25, color: '#e5e7eb', draw: LIGHT_SHAPES },
+  { type: 'door_switch', label: 'Công tắc hành trình cửa', category: 'Phụ kiện tủ', tagPrefix: 'S', widthMm: 30, heightMm: 60, color: '#6b7280', draw: DOOR_SWITCH_SHAPES },
+  { type: 'horn', label: 'Còi báo', category: 'Mặt tủ', tagPrefix: 'H', widthMm: 40, heightMm: 40, color: '#2b2b2b', draw: HORN_SHAPES },
+  { type: 'power_meter', label: 'Đồng hồ đa năng (96×96)', category: 'Mặt tủ', tagPrefix: 'P', widthMm: 96, heightMm: 96, color: '#374151', draw: POWER_METER_SHAPES },
+  { type: 'potentiometer', label: 'Biến trở (núm xoay)', category: 'Mặt tủ', tagPrefix: 'R', widthMm: 22, heightMm: 22, color: '#9ca3af', draw: KNOB_SHAPES },
   { type: 'generic', label: 'Thiết bị khác', category: 'Điều khiển', tagPrefix: '', widthMm: 50, heightMm: 80, color: '#9aa5b1', draw: [] },
   // Ducts and rails: drawn from their real length, resized freely.
   { type: 'duct', label: 'Máng điện ngang', category: 'Máng & thanh DIN', tagPrefix: '', widthMm: 600, heightMm: 40, color: '#d4d8de', draw: [], body: 'duct', resizable: true },

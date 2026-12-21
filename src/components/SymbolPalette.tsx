@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { SYMBOL_LIBRARY } from '../data/symbolLibrary';
+import { CONNECTION_CATEGORY, POTENTIAL_CATEGORY, SYMBOL_LIBRARY } from '../data/symbolLibrary';
 import type { SymbolDef } from '../types';
 import { SymbolThumb } from './SymbolThumb';
 import { PartPalette } from './PartPalette';
@@ -8,6 +8,9 @@ import { usePlacing } from '../placing';
 
 const OFFERED = SYMBOL_LIBRARY.filter((s) => !s.hidden);
 const CATEGORIES = Array.from(new Set(OFFERED.map((s) => s.category)));
+/** Used on every page: shown above the properties (QuickSymbols), not in the scrolling palette. */
+const PINNED = [CONNECTION_CATEGORY, POTENTIAL_CATEGORY].filter((c) => CATEGORIES.includes(c));
+const OTHERS = CATEGORIES.filter((c) => !PINNED.includes(c));
 
 type View = 'icon' | 'text';
 const VIEW_KEY = 'vedien.symbolPaletteView';
@@ -15,6 +18,65 @@ const VIEW_KEY = 'vedien.symbolPaletteView';
 function startDrag(e: React.DragEvent, s: SymbolDef) {
   e.dataTransfer.setData('symbol-type', s.type);
   e.dataTransfer.effectAllowed = 'copy';
+}
+
+/** One palette group: small tiles (connection points), pictures or names. Click picks it for placing. */
+function PaletteGroup({ cat, items, view }: { cat: string; items: SymbolDef[]; view: View }) {
+  const placing = usePlacing((s) => s.type);
+  if (items.length === 0) return null;
+  // One click picks the symbol for "click to place" on the page (again: put it down); drag still works.
+  const pick = (s: SymbolDef) => ({
+    draggable: true,
+    onDragStart: (e: React.DragEvent) => startDrag(e, s),
+    onClick: () => usePlacing.getState().toggle(s.type),
+    'aria-pressed': placing === s.type,
+  });
+  const cls = (base: string, s: SymbolDef) => (placing === s.type ? `${base} placing` : base);
+  // Connection points (├ ┬ ┼ ┐ …) are small tiles so all of them fit on one or two rows.
+  const tiles = items.every((s) => s.icon);
+  return (
+    <div className="palette-group">
+      <div className="palette-group-title">{cat}</div>
+      {tiles ? (
+        <div className="palette-tiles">
+          {items.map((s) => (
+            <div key={s.type} className={cls('palette-tile', s)} title={`${s.label} · bấm để đặt nhiều lần`} {...pick(s)}>
+              {s.icon}
+            </div>
+          ))}
+        </div>
+      ) : view === 'icon' ? (
+        <div className="palette-icons">
+          {items.map((s) => (
+            <div key={s.type} className={cls('palette-icon', s)} title={`${s.label} · bấm để đặt nhiều lần`} {...pick(s)}>
+              <SymbolThumb def={s} />
+              <span>{s.label}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        items.map((s) => (
+          <div key={s.type} className={cls('palette-item', s)} {...pick(s)}>
+            {s.label}
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
+/**
+ * Connection points and start / interruption points, used on every page: kept at the top
+ * of the properties column so they are always in reach without scrolling the palette.
+ */
+export function QuickSymbols() {
+  return (
+    <div className="quick-symbols">
+      {PINNED.map((cat) => (
+        <PaletteGroup key={cat} cat={cat} items={OFFERED.filter((s) => s.category === cat)} view="icon" />
+      ))}
+    </div>
+  );
 }
 
 export function SymbolPalette() {
@@ -25,15 +87,8 @@ export function SymbolPalette() {
     localStorage.setItem(VIEW_KEY, v);
   };
   const q = filter.trim().toLowerCase();
-  const placing = usePlacing((s) => s.type);
-  // One click picks the symbol for "click to place" on the page (again: put it down); drag still works.
-  const pick = (s: SymbolDef) => ({
-    draggable: true,
-    onDragStart: (e: React.DragEvent) => startDrag(e, s),
-    onClick: () => usePlacing.getState().toggle(s.type),
-    'aria-pressed': placing === s.type,
-  });
-  const cls = (base: string, s: SymbolDef) => (placing === s.type ? `${base} placing` : base);
+  const itemsOf = (cat: string) =>
+    OFFERED.filter((s) => s.category === cat && (!q || s.label.toLowerCase().includes(q) || cat.toLowerCase().includes(q)));
 
   return (
     <div className="palette">
@@ -56,43 +111,9 @@ export function SymbolPalette() {
       />
       <MacroPalette filter={filter} />
       <PartPalette target="wiring" />
-      {CATEGORIES.map((cat) => {
-        const items = OFFERED.filter(
-          (s) => s.category === cat && (!q || s.label.toLowerCase().includes(q) || cat.toLowerCase().includes(q)),
-        );
-        if (items.length === 0) return null;
-        // Connection points (├ ┬ ┼ ┐ …) are small tiles so all of them fit on one or two rows.
-        const tiles = items.every((s) => s.icon);
-        return (
-          <div key={cat} className="palette-group">
-            <div className="palette-group-title">{cat}</div>
-            {tiles ? (
-              <div className="palette-tiles">
-                {items.map((s) => (
-                  <div key={s.type} className={cls('palette-tile', s)} title={`${s.label} · bấm để đặt nhiều lần`} {...pick(s)}>
-                    {s.icon}
-                  </div>
-                ))}
-              </div>
-            ) : view === 'icon' ? (
-              <div className="palette-icons">
-                {items.map((s) => (
-                  <div key={s.type} className={cls('palette-icon', s)} title={`${s.label} · bấm để đặt nhiều lần`} {...pick(s)}>
-                    <SymbolThumb def={s} />
-                    <span>{s.label}</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              items.map((s) => (
-                <div key={s.type} className={cls('palette-item', s)} {...pick(s)}>
-                  {s.label}
-                </div>
-              ))
-            )}
-          </div>
-        );
-      })}
+      {OTHERS.map((cat) => (
+        <PaletteGroup key={cat} cat={cat} items={itemsOf(cat)} view={view} />
+      ))}
       <p className="palette-hint">
         Kéo thả ký hiệu vào bản vẽ, hoặc bấm 1 lần vào ký hiệu rồi bấm lên bản vẽ để đặt (bấm tiếp để đặt thêm, Esc
         hoặc chuột phải để thôi). Click vào 2 chấm nối (pin) để vẽ dây. Đặt điểm chia T (├ ┬…) lên đường dây để rẽ nhánh,

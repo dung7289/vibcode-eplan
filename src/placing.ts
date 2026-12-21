@@ -7,12 +7,17 @@ import { create } from 'zustand';
  */
 interface PlacingState {
   type: string | null;
+  /** Rotation of the symbol on the pointer (Tab turns it 90°). */
+  rotation: number;
+  rotate: () => void;
   setType: (type: string | null) => void;
   toggle: (type: string) => void;
 }
 
 export const usePlacing = create<PlacingState>((set, get) => ({
   type: null,
-  setType: (type) => set({ type }),
-  toggle: (type) => set({ type: get().type === type ? null : type }),
+  rotation: 0,
+  rotate: () => set({ rotation: (get().rotation + 90) % 360 }),
+  setType: (type) => set({ type, rotation: 0 }),
+  toggle: (type) => set({ type: get().type === type ? null : type, rotation: 0 }),
 }));

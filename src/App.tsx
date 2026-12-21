@@ -1,6 +1,6 @@
 import { useStore } from './store';
 import { Toolbar } from './components/Toolbar';
-import { SymbolPalette } from './components/SymbolPalette';
+import { QuickSymbols, SymbolPalette } from './components/SymbolPalette';
 import { DevicePalette } from './components/DevicePalette';
 import { WiringCanvas } from './components/WiringCanvas';
 import { PanelCanvas } from './components/PanelCanvas';
@@ -131,7 +131,10 @@ function App() {
               {bottom === 'check' && <CheckPanel />}
             </div>
             <Splitter pane="props" dir="x" sign={-1} />
-            <PropertiesPanel sheetId={activeSheet.id} />
+            <div className="props-column">
+              <QuickSymbols />
+              <PropertiesPanel sheetId={activeSheet.id} />
+            </div>
           </>
         ) : (
           <>

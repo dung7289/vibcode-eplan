@@ -44,6 +44,7 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
   const selectMany = useStore((s) => s.selectMany);
   const addDevice = useStore((s) => s.addDevice);
   const moveDevices = useStore((s) => s.moveDevices);
+  const rotateDevices = useStore((s) => s.rotateDevices);
   const removeDevices = useStore((s) => s.removeDevices);
   const updateDevice = useStore((s) => s.updateDevice);
   const schematicSheets = useStore((s) => s.project.schematicSheets);
@@ -335,6 +336,10 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
           setSelDim(null);
           select(null);
         }
+      } else if (e.key === 'Tab' && !ctrl && !e.altKey && selectedIds.length) {
+        // Tab: turn the selected devices 90°.
+        e.preventDefault();
+        rotateDevices(panel.id, selectedIds);
       } else if (!ctrl && !e.altKey && key === 'm') {
         toggleMeasure(!measure);
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && selDim) {
@@ -374,7 +379,7 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedIds, panel.id, panel.devices, select, selectMany, removeDevices, moveDevices, copySelection, paste, duplicateSelection, pointerRef, measure, mPts, selDim, userDims]);
+  }, [selectedIds, panel.id, panel.devices, select, selectMany, removeDevices, moveDevices, rotateDevices, copySelection, paste, duplicateSelection, pointerRef, measure, mPts, selDim, userDims]);
 
   function handleWheel(e: Konva.KonvaEventObject<WheelEvent>) {
     e.evt.preventDefault();
