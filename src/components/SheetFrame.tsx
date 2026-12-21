@@ -91,15 +91,20 @@ export function TitleCell({
 
 export function SheetFrame({ geom, template, values }: Props) {
   const { left, top, right, bottom, drawBottom, colW, columns: COLUMNS, strip: STRIP } = geom;
+  // Corner title block: the lower column strip runs along the frame's bottom edge and the
+  // title block sits right above it, in the corner of the drawing area.
+  const corner = !!template.corner;
+  const stripBottom = corner ? bottom : drawBottom;
+  const titleTop = corner ? bottom - STRIP - geom.titleH : drawBottom;
 
   const columns = [];
   for (let i = 0; i < COLUMNS; i++) {
     const x = left + i * colW;
     if (i > 0) {
       columns.push(<Line key={`ct${i}`} points={[x, top, x, top + STRIP]} stroke={INK} strokeWidth={1} />);
-      columns.push(<Line key={`cb${i}`} points={[x, drawBottom - STRIP, x, drawBottom]} stroke={INK} strokeWidth={1} />);
+      columns.push(<Line key={`cb${i}`} points={[x, stripBottom - STRIP, x, stripBottom]} stroke={INK} strokeWidth={1} />);
     }
-    for (const y of [top, drawBottom - STRIP]) {
+    for (const y of [top, stripBottom - STRIP]) {
       columns.push(
         <Text key={`n${i}-${y}`} x={x} y={y + 6} width={colW} align="center" text={String(i)} fontSize={13} fontFamily="Arial" fill={INK} />,
       );
@@ -111,11 +116,11 @@ export function SheetFrame({ geom, template, values }: Props) {
       <Rect x={0} y={0} width={geom.w} height={geom.h} stroke="#bbb" strokeWidth={1} />
       <Rect x={left} y={top} width={right - left} height={bottom - top} stroke={INK} strokeWidth={2} />
       <Line points={[left, top + STRIP, right, top + STRIP]} stroke={INK} strokeWidth={1} />
-      <Line points={[left, drawBottom - STRIP, right, drawBottom - STRIP]} stroke={INK} strokeWidth={1} />
-      {!template.corner && <Line points={[left, drawBottom, right, drawBottom]} stroke={INK} strokeWidth={2} />}
+      <Line points={[left, stripBottom - STRIP, right, stripBottom - STRIP]} stroke={INK} strokeWidth={1} />
+      {!corner && <Line points={[left, drawBottom, right, drawBottom]} stroke={INK} strokeWidth={2} />}
       {columns}
       {template.cells.map((c) => (
-        <TitleCell key={c.id} cell={c} values={values} ox={left} oy={drawBottom} scale={geom.tb} />
+        <TitleCell key={c.id} cell={c} values={values} ox={left} oy={titleTop} scale={geom.tb} />
       ))}
     </Group>
   );

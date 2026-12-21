@@ -58,7 +58,7 @@ export function NumberingDialog({ onClose }: { onClose: () => void }) {
   const valid = draft.tagPattern.trim() !== '' && draft.wirePattern.trim() !== '';
 
   function save() {
-    setNumbering({ tagPattern: draft.tagPattern.trim(), wirePattern: draft.wirePattern.trim(), powerByPhase: draft.powerByPhase });
+    setNumbering({ tagPattern: draft.tagPattern.trim(), wirePattern: draft.wirePattern.trim(), powerByPhase: draft.powerByPhase, powerByPage: draft.powerByPage });
   }
 
   return (
@@ -91,6 +91,15 @@ export function NumberingDialog({ onClose }: { onClose: () => void }) {
             onChange={(e) => setDraft((d) => ({ ...d, powerByPhase: e.target.checked }))}
           />
           Dây động lực đánh theo pha: L1-1, L2-1, L3-1 → L1-2, L2-2, L3-2… (khi đánh số lại dây)
+        </label>
+        <label className="numbering-check" title="Số dây động lực bắt đầu bằng số trang, mỗi trang đếm lại từ 1">
+          <input
+            type="checkbox"
+            disabled={draft.powerByPhase === false}
+            checked={draft.powerByPage !== false}
+            onChange={(e) => setDraft((d) => ({ ...d, powerByPage: e.target.checked }))}
+          />
+          Kèm số trang: trang 3 là 3L1-1, 3L1-2… (mỗi trang đếm lại)
         </label>
         <div className="modal-actions">
           <button

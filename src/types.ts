@@ -402,6 +402,8 @@ export interface NumberingSettings {
    * devices, L1-2, L2-2, L3-2 after the next one… Default on.
    */
   powerByPhase?: boolean;
+  /** Power wire numbers start with the page number and restart on every page: 3L1-1, 3L1-2… Default on. */
+  powerByPage?: boolean;
 }
 
 export interface Project {

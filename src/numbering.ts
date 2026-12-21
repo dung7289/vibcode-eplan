@@ -15,7 +15,7 @@ import type { NumberingSettings, PaperSetting, Project, SymbolDef, SymbolInstanc
  * letter suffix (1.3, 1.3a, 1.3b).
  */
 
-export const DEFAULT_NUMBERING: NumberingSettings = { tagPattern: '-{P}{N}', wirePattern: '{N}', powerByPhase: true };
+export const DEFAULT_NUMBERING: NumberingSettings = { tagPattern: '-{P}{N}', wirePattern: '{N}', powerByPhase: true, powerByPage: true };
 
 export const TAG_PRESETS: { pattern: string; label: string }[] = [
   { pattern: '-{P}{N}', label: 'Liên tục toàn dự án: -Q1, -K2' },
@@ -247,6 +247,14 @@ function powerNetPhases(sh: { symbols: SymbolInstance[]; wires: Wire[] }): Map<s
   return out;
 }
 
+/** Number of a power wire: L1-2, or 3L1-2 on page 3 when numbered by page. */
+export function powerWireName(page: number, phase: number, k: number, byPage: boolean): string {
+  return `${byPage ? page : ''}L${phase}-${k}`;
+}
+
+/** Power wire number → its page prefix ('' if none), phase and segment counter. */
+const POWER_NO = /^(\d*)L([1-3])-(\d+)$/;
+
 /**
  * New wires on page `sheetId` (`fresh`: drawn, autoconnected, pasted, from a macro) that are
  * power wires of a 3-phase device take phase numbers, as renumbering would give them:
@@ -261,9 +269,16 @@ export function numberFreshPowerWires(project: Project, sheetId: string, fresh: 
   if (!phases.size) return project;
   const nets = wireNets(sh.symbols, sh.wires, { throughTerminals: true });
   const { names } = netPotentials(sh.symbols, sh.wires, nets);
-  const L = /^L([1-3])-(\d+)$/;
+  const byPage = numberingOf(project).powerByPage !== false;
+  const page = project.schematicSheets.indexOf(sh) + 1;
+  const prefix = byPage ? String(page) : '';
+  // Highest k in use: on this page when numbered by page, else in the whole project.
   let maxK = 0;
-  for (const x of project.schematicSheets) for (const w of x.wires) maxK = Math.max(maxK, Number(L.exec(w.number)?.[2] ?? 0));
+  for (const x of byPage ? [sh] : project.schematicSheets)
+    for (const w of x.wires) {
+      const m = POWER_NO.exec(w.number);
+      if (m && m[1] === prefix) maxK = Math.max(maxK, Number(m[3]));
+    }
   // k already used by each segment on this page; nets with an old wire stay as they are.
   const segK = new Map<string, number>();
   const settled = new Set<string>();
@@ -271,9 +286,9 @@ export function numberFreshPowerWires(project: Project, sheetId: string, fresh: 
     if (fresh.has(w.id)) continue;
     const net = nets.get(w.id)!;
     settled.add(net);
-    const m = L.exec(w.number);
+    const m = POWER_NO.exec(w.number);
     const ph = phases.get(net);
-    if (m && ph) segK.set(ph.segment, Number(m[2]));
+    if (m && ph) segK.set(ph.segment, Number(m[3]));
   }
   const pins = new Map(placedPins(sh.symbols).map((p) => [`${p.symbolId}:${p.pinId}`, p]));
   const order = sh.wires
@@ -284,13 +299,13 @@ export function numberFreshPowerWires(project: Project, sheetId: string, fresh: 
   for (const { w } of order) {
     const net = nets.get(w.id)!;
     const ph = phases.get(net);
-    if (!ph?.threePhase || settled.has(net) || names.get(net) !== undefined || L.test(w.number)) continue;
+    if (!ph?.threePhase || settled.has(net) || names.get(net) !== undefined || POWER_NO.test(w.number)) continue;
     let k = segK.get(ph.segment);
     if (k === undefined) {
       k = ++maxK;
       segK.set(ph.segment, k);
     }
-    numbers.set(w.id, `L${ph.phase}-${k}`);
+    numbers.set(w.id, powerWireName(page, ph.phase, k, byPage));
   }
   if (!numbers.size) return project;
   return {
@@ -359,9 +374,15 @@ export function renumberWires(project: Project): Project {
     return [...first.values()];
   });
   segments.sort(byPosition);
-  segments.forEach((seg, k) => {
-    for (const { id, phase } of seg.ids) numbers.set(id, `L${phase}-${k + 1}`);
-  });
+  // Counter of power segments: per page (3L1-1, 3L1-2 … 4L1-1) or over the whole project.
+  const byPage = settings.powerByPage !== false;
+  const count = new Map<number, number>();
+  for (const seg of segments) {
+    const key = byPage ? seg.page : 0;
+    const k = (count.get(key) ?? 0) + 1;
+    count.set(key, k);
+    for (const { id, phase } of seg.ids) numbers.set(id, powerWireName(seg.page, phase, k, byPage));
+  }
   entries.sort(byPosition);
   for (const e of entries) {
     const n = nextName(settings.wirePattern, { letter: '', page: e.page, column: frameColumnAt(e.x, e.paper) }, used);

@@ -22,15 +22,18 @@ describe('số dây động lực theo pha', () => {
     const wires = wiresOf(project, 'Động lực');
     const between = (x: string, y: string) =>
       wires.filter((w) => (w.a === x && w.b === y) || (w.a === y && w.b === x)).map((w) => w.n).sort();
+    const pg = project.schematicSheets.findIndex((s) => s.name === 'Động lực') + 1;
     const qk = between('-Q1', '-K1');
     expect(qk).toHaveLength(3);
     const n = qk[0].split('-')[1];
-    expect(qk).toEqual([`L1-${n}`, `L2-${n}`, `L3-${n}`]);
+    expect(qk).toEqual([`${pg}L1-${n}`, `${pg}L2-${n}`, `${pg}L3-${n}`]);
     const kf = between('-K1', '-F1');
     expect(kf).toHaveLength(3);
     const m = kf[0].split('-')[1];
     expect(m).not.toBe(n);
-    expect(kf).toEqual([`L1-${m}`, `L2-${m}`, `L3-${m}`]);
+    expect(kf).toEqual([`${pg}L1-${m}`, `${pg}L2-${m}`, `${pg}L3-${m}`]);
+    // Each page counts from 1.
+    expect(Math.min(...wires.filter((w) => /L\d-/.test(w.n)).map((w) => Number(w.n.split('-')[1])))).toBe(1);
   });
 
   it('dây điều khiển vẫn theo quy tắc số dây thường', () => {
@@ -41,6 +44,13 @@ describe('số dây động lực theo pha', () => {
   it('tắt tuỳ chọn thì dây động lực đánh như dây thường', () => {
     const off = renumberWires({ ...project, numbering: { tagPattern: '-{P}{N}', wirePattern: '{N}', powerByPhase: false } });
     expect(wiresOf(off, 'Động lực').some((w) => /^L\d-\d+$/.test(w.n))).toBe(false);
+  });
+
+  it('bỏ "kèm số trang" thì đánh L1-x liên tục cả dự án', () => {
+    const plain = renumberWires({ ...project, numbering: { tagPattern: '-{P}{N}', wirePattern: '{N}', powerByPhase: true, powerByPage: false } });
+    const power = wiresOf(plain, 'Động lực').map((w) => w.n).filter((n) => /L\d-/.test(n));
+    expect(power.length).toBeGreaterThan(0);
+    expect(power.every((n) => /^L[1-3]-\d+$/.test(n))).toBe(true);
   });
 
   it('MCCB ra cầu đấu (không có động cơ) vẫn đánh L1-x, hai bên cầu đấu cùng số', () => {
@@ -65,7 +75,7 @@ describe('số dây động lực theo pha', () => {
     const p = renumberWires({ ...project, schematicSheets: [{ id: 's', name: 'Cấp nguồn', symbols, wires }] });
     const n = Object.fromEntries(p.schematicSheets[0].wires.map((w) => [w.id, w.number]));
     const k = n.a.split('-')[1];
-    expect([n.a, n.b, n.c]).toEqual([`L1-${k}`, `L2-${k}`, `L3-${k}`]);
+    expect([n.a, n.b, n.c]).toEqual([`1L1-${k}`, `1L2-${k}`, `1L3-${k}`]);
     expect(n.d).toBe(n.a);
   });
 
@@ -79,11 +89,11 @@ describe('số dây động lực theo pha', () => {
       useStore.getState().finishWire('pw', { symbolId: 'k', pinId: `p${n - 1}` });
     }
     const drawn = useStore.getState().project.schematicSheets[0].wires.map((w) => w.number).sort();
-    expect(drawn).toEqual(['L1-1', 'L2-1', 'L3-1']);
+    expect(drawn).toEqual(['1L1-1', '1L2-1', '1L3-1']);
     // Copy the whole circuit: the copy is a new segment, L1-2 …
     useStore.setState({ selectedIds: ['q', 'k'], selection: null });
     useStore.getState().duplicateSelection();
     const all = useStore.getState().project.schematicSheets[0].wires.map((w) => w.number).sort();
-    expect(all).toEqual(['L1-1', 'L1-2', 'L2-1', 'L2-2', 'L3-1', 'L3-2']);
+    expect(all).toEqual(['1L1-1', '1L1-2', '1L2-1', '1L2-2', '1L3-1', '1L3-2']);
   });
 });
