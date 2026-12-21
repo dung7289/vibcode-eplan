@@ -17,6 +17,7 @@ export function PageTree() {
   const addSchematicSheet = useStore((s) => s.addSchematicSheet);
   const duplicateSheet = useStore((s) => s.duplicateSheet);
   const renameSheet = useStore((s) => s.renameSheet);
+  const deleteSheet = useStore((s) => s.deleteSheet);
   const [open, setOpen] = useState({ wiring: true, panel: true });
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -73,6 +74,40 @@ export function PageTree() {
   );
   const current = project.schematicSheets.find((sh) => sh.id === activeSheetId);
 
+  const removeSchematic = (id: string) => {
+    const i = sheets.findIndex((sh) => sh.id === id);
+    const sh = sheets[i];
+    if (!sh || sheets.length <= 1) return;
+    const what = sh.symbols.length ? ` (${sh.symbols.length} ký hiệu, ${sh.wires.length} dây)` : ' (trang trống)';
+    if (!confirm(`Xóa trang ${i + 1}: "${sh.name}"${what}?\nCác trang sau sẽ lùi số trang. Có thể hoàn tác bằng Ctrl+Z.`)) return;
+    deleteSheet('schematic', id);
+  };
+  const removePanel = (id: string) => {
+    const p = panels.find((x) => x.id === id);
+    if (!p) return;
+    const door = !p.door && panels.find((x) => x.door && x.ofPanel === id);
+    if (!p.door && !panels.some((x) => !x.door && x.id !== id)) {
+      alert('Dự án cần ít nhất một tủ điện: không xóa được tủ cuối cùng.');
+      return;
+    }
+    const what = `${p.devices.length} thiết bị${door ? `, kèm mặt cửa "${door.name}"` : ''}`;
+    if (!confirm(`Xóa "${p.name}" (${what})?\nCó thể hoàn tác bằng Ctrl+Z.`)) return;
+    deleteSheet('panel', id);
+  };
+  const deleteButton = (title: string, onDelete: () => void, disabled = false) =>
+    disabled ? null : (
+      <button
+        className="tree-rename tree-delete"
+        title={title}
+        onClick={(e) => {
+          e.stopPropagation();
+          onDelete();
+        }}
+      >
+        🗑
+      </button>
+    );
+
   return (
     <div className="page-tree">
       <div className="page-tree-head">
@@ -108,6 +143,7 @@ export function PageTree() {
                   <span className="tree-no">{String(i + 1).padStart(digits, '0')}</span>
                   {editing === sh.id ? nameInput('schematic', sh.id) : <span className="tree-name">{sh.name}</span>}
                   {editing !== sh.id && renameButton(sh.id, sh.name)}
+                  {editing !== sh.id && deleteButton('Xóa trang này', () => removeSchematic(sh.id), sheets.length <= 1)}
                 </div>
               );
             })}
@@ -120,6 +156,14 @@ export function PageTree() {
               </button>
               <button className="small" onClick={() => duplicateSheet(activeSheetId)} title="Nhân bản trang đang mở (bản sao ở cuối)">
                 Nhân bản
+              </button>
+              <button
+                className="small danger"
+                disabled={!current || sheets.length <= 1}
+                onClick={() => current && removeSchematic(current.id)}
+                title={sheets.length <= 1 ? 'Dự án cần ít nhất một trang' : 'Xóa trang đang mở (hỏi lại trước khi xóa, hoàn tác được bằng Ctrl+Z)'}
+              >
+                Xóa
               </button>
             </div>
           </>
@@ -146,6 +190,7 @@ export function PageTree() {
                 <span className="tree-no">{p.door ? '🚪' : '▭'}</span>
                 {editing === p.id ? nameInput('panel', p.id) : <span className="tree-name">{p.name}</span>}
                 {editing !== p.id && renameButton(p.id, p.name)}
+                {editing !== p.id && deleteButton(p.door ? 'Xóa mặt cửa này' : 'Xóa tủ này (kèm mặt cửa của nó)', () => removePanel(p.id))}
               </div>
             );
           })}

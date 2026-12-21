@@ -58,7 +58,7 @@ export function NumberingDialog({ onClose }: { onClose: () => void }) {
   const valid = draft.tagPattern.trim() !== '' && draft.wirePattern.trim() !== '';
 
   function save() {
-    setNumbering({ tagPattern: draft.tagPattern.trim(), wirePattern: draft.wirePattern.trim() });
+    setNumbering({ tagPattern: draft.tagPattern.trim(), wirePattern: draft.wirePattern.trim(), powerByPhase: draft.powerByPhase });
   }
 
   return (
@@ -84,6 +84,14 @@ export function NumberingDialog({ onClose }: { onClose: () => void }) {
           letter=""
           onChange={(v) => setDraft((d) => ({ ...d, wirePattern: v }))}
         />
+        <label className="numbering-check" title="Dây mạch động lực động cơ (aptomat → contactor → rơ le nhiệt → động cơ) đánh theo pha, mỗi đoạn giữa hai thiết bị một số">
+          <input
+            type="checkbox"
+            checked={draft.powerByPhase !== false}
+            onChange={(e) => setDraft((d) => ({ ...d, powerByPhase: e.target.checked }))}
+          />
+          Dây động lực đánh theo pha: L1-1, L2-1, L3-1 → L1-2, L2-2, L3-2… (khi đánh số lại dây)
+        </label>
         <div className="modal-actions">
           <button
             disabled={!valid}

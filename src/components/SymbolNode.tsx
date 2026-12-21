@@ -156,8 +156,8 @@ function setCursor(e: Konva.KonvaEventObject<MouseEvent>, cursor: string) {
 }
 
 /**
- * The coil's contact image: one row per contact the device has, "13 ─/─ 14  /2.5", the
- * reference saying on which page.column the contact is used (blank = still free).
+ * The coil's contact image: one row per contact used in the drawings, "13 ─/─ 14  /2.5", the
+ * reference saying on which page.column it is (free contacts: properties panel only).
  * It sits at the bottom of the page in the coil's column (EPLAN layout); click a
  * reference to go there, click elsewhere on it to select the coil.
  */
@@ -176,7 +176,10 @@ function ContactMirror({
   onGo?: (to: Place) => void;
   onSelect: () => void;
 }) {
-  const height = mirror.rows.length * ROW_H;
+  // Only the contacts used in the drawings; the free ones are listed in the properties panel.
+  const rows = mirror.rows.filter((r) => r.at);
+  const height = rows.length * ROW_H;
+  if (rows.length === 0 && mirror.problems.length === 0) return null;
   return (
     <Group
       x={x}
@@ -189,7 +192,7 @@ function ContactMirror({
     >
       {/* click area */}
       <Rect x={-46} y={-ROW_H / 2} width={120} height={Math.max(height, ROW_H)} fill="rgba(0,0,0,0)" />
-      {mirror.rows.map((row, i) => {
+      {rows.map((row, i) => {
         const ry = i * ROW_H;
         const bad = !!row.problem;
         return (

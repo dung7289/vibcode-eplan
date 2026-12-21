@@ -46,7 +46,12 @@ export function endpointLabel(symbols: SymbolInstance[], symbolId: string, pinId
   if (!def) return symbol.tag;
   const point = def.autoNumberSpec ? symbol.spec : getPinLabel(symbol, def, pinId);
   // A point on a plug: "-A1-X11:1", so X10:1 / X11:1 / X12:1 of one card stay apart in lists.
-  const tag = (def.devicePoint || def.plcPoint) && symbol.plug ? `${symbol.tag}-${symbol.plug}` : symbol.tag;
+  let tag = (def.devicePoint || def.plcPoint) && symbol.plug ? `${symbol.tag}-${symbol.plug}` : symbol.tag;
+  // A terminal inside a device (black box) is a point of that device: "-A1:R".
+  if (def.autoNumberSpec && symbol.box) {
+    const box = symbols.find((s) => s.id === symbol.box);
+    if (box && defs[box.type]?.resizable) tag = box.tag;
+  }
   return point ? `${tag}:${point}` : tag;
 }
 

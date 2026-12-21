@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCrossRefs } from '../src/crossRef';
+import { buildCrossRefs, nextContactLabels, freeContactPairs } from '../src/crossRef';
 import type { SchematicSheet, SymbolInstance } from '../src/types';
 
 let n = 0;
@@ -60,5 +60,38 @@ describe('buildCrossRefs', () => {
     const b = sym('contactor_no', '-K1', 500, { pinLabels: ['23', '24'] });
     const refs = buildCrossRefs([sheet([coil, a, b])]);
     expect(refs.contacts.get(b.id)?.problem).toBeUndefined();
+  });
+
+  it('rơ le trung gian có 4 tiếp điểm đảo: NO 5-9 … 8-12, NC 1-9 … 4-12', () => {
+    const coil = sym('relay_coil', '-K5', 100);
+    const a = sym('contactor_no', '-K5', 300, { pinLabels: ['5', '9'] });
+    const b = sym('contactor_nc', '-K5', 500, { pinLabels: ['2', '10'] });
+    const refs = buildCrossRefs([sheet([coil, a, b])]);
+    const info = refs.coils.get(coil.id)!;
+    expect(info.capacity).toEqual({ main: 0, no: 4, nc: 4 });
+    expect(info.rows.map((r) => `${r.top}-${r.bottom}`)).toEqual([
+      '5-9', '1-9', '6-10', '2-10', '7-11', '3-11', '8-12', '4-12',
+    ]);
+    expect(refs.contacts.get(a.id)?.problem).toBeUndefined();
+    expect(refs.contacts.get(b.id)?.problem).toBeUndefined();
+  });
+
+  it('tiếp điểm thứ 5 của rơ le bị báo vượt số tiếp điểm', () => {
+    const coil = sym('relay_coil', '-K6', 100);
+    const nos = [1, 2, 3, 4, 5].map((i) => sym('contactor_no', '-K6', 200 + i * 60, { pinLabels: [`${4 + i}`, `${8 + i}`] }));
+    const refs = buildCrossRefs([sheet([coil, ...nos])]);
+    expect(refs.contacts.get(nos[3].id)?.problem).toBeUndefined();
+    expect(refs.contacts.get(nos[4].id)?.problem).toBe('-K6 chỉ có 4 NO (đã dùng 5)');
+  });
+
+  it('số tiếp điểm tiếp theo của rơ le và contactor', () => {
+    const relay = sym('relay_coil', '-K7', 100);
+    const used = sym('contactor_no', '-K7', 300, { pinLabels: ['5', '9'] });
+    const k = sym('contactor_coil', '-K8', 500);
+    const sheets = [sheet([relay, used, k])];
+    expect(nextContactLabels(sheets, '-K7', 'no')).toEqual(['6', '10']);
+    expect(nextContactLabels(sheets, '-K7', 'nc')).toEqual(['1', '9']);
+    expect(freeContactPairs(sheets, '-K7', 'no')).toEqual([['6', '10'], ['7', '11'], ['8', '12']]);
+    expect(nextContactLabels(sheets, '-K8', 'no')).toEqual(['13', '14']);
   });
 });

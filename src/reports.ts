@@ -1,10 +1,11 @@
 import { defOf, SYMBOL_BY_TYPE, TERMINAL_CATEGORY } from './data/symbolLibrary';
 import { DEVICE_BY_TYPE, deviceBox, deviceSize } from './data/deviceLibrary';
 import { findPart } from './partLibrary';
-import { endpointLabel } from './geometry';
+import { endpointLabel, getPinLabel } from './geometry';
 import { frameColumnAt } from './paper';
 import { connectionRows, isConnectionSymbol, netPotentials, wireNets } from './connections';
 import { buildCrossRefs, contactKind } from './crossRef';
+import { terminalDevice } from './blackBox';
 import { plcAddressRows } from './plcList';
 import { isStaged, schematicParts } from './layoutSync';
 import type { PanelSheet, Project, SchematicSheet, SymbolInstance, Wire, WireEndpoint } from './types';
@@ -100,6 +101,7 @@ export function terminalDiagram(project: Project): TerminalStrip[] {
     for (const sym of sheet.symbols) {
       const def = defOf(sym);
       if (!def || def.category !== TERMINAL_CATEGORY) continue;
+      if (terminalDevice(sheet.symbols, sym)) continue; // a point of a device, not a strip
       const strip = sym.tag.trim() || '(chưa đặt tên)';
       const side = (pinIds: string[]): TerminalSide & { bridges: string[] } => {
         const out = { targets: [] as string[], wireNumbers: [] as string[], cables: [] as string[], bridges: [] as string[] };
@@ -237,6 +239,13 @@ export interface Issue {
 
 export const LEVEL_LABEL: Record<IssueLevel, string> = { error: 'Lỗi', warn: 'Cảnh báo', info: 'Lưu ý' };
 
+/**
+ * Switches built from contact blocks (selector switch, push button, emergency stop): one
+ * device is drawn once per block, all with its tag (-S3 13-14 here, -S3 23-24 there).
+ * Only the same block twice (same contact numbers) is a fault.
+ */
+const CONTACT_BLOCKS = new Set(['selector_switch', 'push_button_no', 'push_button_nc', 'emergency_stop']);
+
 export function checkProject(project: Project): Issue[] {
   const issues: Issue[] = [];
   const sheets = project.schematicSheets;
@@ -244,7 +253,7 @@ export function checkProject(project: Project): Issue[] {
   // 1. Same tag on two devices of the same kind (contacts of one coil may share it).
   const devices = new Map<string, { sheetId: string; sym: SymbolInstance; place: string }[]>();
   // 2. Same terminal number twice on one strip.
-  const terminals = new Map<string, { sheetId: string; sym: SymbolInstance; place: string }[]>();
+  const terminals = new Map<string, { sheetId: string; sym: SymbolInstance; place: string; label?: string }[]>();
   sheets.forEach((sheet, si) => {
     for (const sym of sheet.symbols) {
       const def = defOf(sym);
@@ -253,6 +262,18 @@ export function checkProject(project: Project): Issue[] {
       const tag = sym.tag.trim();
       if (def.connection || def.potential || def.devicePoint || def.plcPoint) continue;
       if (def.category === TERMINAL_CATEGORY) {
+        const device = terminalDevice(sheet.symbols, sym);
+        if (device) {
+          // Terminals of a device need only their number, unique within that device.
+          const name = device.tag.trim() || 'thiết bị';
+          if (!sym.spec.trim())
+            issues.push({ level: 'warn', rule: 'Thiếu số kẹp', text: `Cầu đấu trong ${name} ${place} chưa có số kẹp`, sheetId: sheet.id, symbolId: sym.id, place });
+          else {
+            const k = `box:${device.id}:${sym.spec.trim().toUpperCase()}`;
+            terminals.set(k, [...(terminals.get(k) ?? []), { sheetId: sheet.id, sym, place, label: `${name}:${sym.spec.trim()}` }]);
+          }
+          continue;
+        }
         if (!tag) issues.push({ level: 'error', rule: 'Thiếu mã', text: `Cầu đấu ${place} chưa có mã dãy (vd. -X1)`, sheetId: sheet.id, symbolId: sym.id, place });
         else if (!sym.spec.trim())
           issues.push({ level: 'warn', rule: 'Thiếu số kẹp', text: `Cầu đấu ${tag} ${place} chưa có số kẹp`, sheetId: sheet.id, symbolId: sym.id, place });
@@ -268,18 +289,23 @@ export function checkProject(project: Project): Issue[] {
         continue;
       }
       if (contactKind(sym.type)) continue;
-      const k = `${tag.toUpperCase()}|${sym.type}`;
+      const block = CONTACT_BLOCKS.has(sym.type) ? `|${def.pins.map((p) => getPinLabel(sym, def, p.id)).join('-')}` : '';
+      const k = `${tag.toUpperCase()}|${sym.type}${block}`;
       devices.set(k, [...(devices.get(k) ?? []), { sheetId: sheet.id, sym, place }]);
     }
   });
   for (const list of devices.values()) {
     if (list.length < 2) continue;
     const def = defOf(list[0].sym)!;
+    const block = CONTACT_BLOCKS.has(list[0].sym.type);
     for (const e of list.slice(1)) {
+      const pins = def.pins.map((p) => getPinLabel(e.sym, def, p.id)).join('-');
       issues.push({
         level: 'error',
-        rule: 'Trùng mã thiết bị',
-        text: `${e.sym.tag} (${def.label}) vẽ 2 lần: ${list[0].place} và ${e.place}`,
+        rule: block ? 'Trùng tiếp điểm' : 'Trùng mã thiết bị',
+        text: block
+          ? `${e.sym.tag} (${def.label}) dùng tiếp điểm ${pins} 2 lần: ${list[0].place} và ${e.place} (khối tiếp điểm khác thì đổi số chân, vd. ${pins.replace(/\b(\d)(\d)\b/g, (_, a: string, b: string) => `${Number(a) + 1}${b}`)})`
+          : `${e.sym.tag} (${def.label}) vẽ 2 lần: ${list[0].place} và ${e.place}`,
         sheetId: e.sheetId,
         symbolId: e.sym.id,
         place: e.place,
@@ -292,7 +318,7 @@ export function checkProject(project: Project): Issue[] {
       issues.push({
         level: 'error',
         rule: 'Trùng số kẹp',
-        text: `${e.sym.tag}:${e.sym.spec} dùng 2 lần: ${list[0].place} và ${e.place}`,
+        text: `${e.label ?? `${e.sym.tag}:${e.sym.spec}`} dùng 2 lần: ${list[0].place} và ${e.place}`,
         sheetId: e.sheetId,
         symbolId: e.sym.id,
         place: e.place,
@@ -361,7 +387,7 @@ export function checkProject(project: Project): Issue[] {
     for (const sym of sheet.symbols) {
       const def = defOf(sym);
       // Spare points of a PLC card / black box are normal; a terminal_4's side points are optional.
-      if (!def || def.devicePoint || def.resizable) continue;
+      if (!def || def.devicePoint || def.resizable || terminalDevice(sheet.symbols, sym)) continue;
       let pins = def.pins;
       if (sym.type === 'terminal_4') pins = pins.slice(0, 2);
       const open = pins.filter((p) => !wired.has(`${sym.id}:${p.id}`));

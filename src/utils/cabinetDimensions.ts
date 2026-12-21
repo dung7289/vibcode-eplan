@@ -94,11 +94,12 @@ export function deviceSizeOf(symbolType: string, points = 1): DeviceSize {
     case 'mccb':
       return s(105, 161, 'plate', 0, C.protect, 'MCCB');
     case 'contactor_3p':
+    case 'contactor_coil':
       return s(45, 85, 'din', 2, C.switch, 'Contactor');
     case 'thermal_relay':
     case 'thermal_nc':
       return s(45, 80, 'din', 2, C.switch, 'Rơ le nhiệt');
-    case 'contactor_coil':
+    case 'relay_coil':
     case 'contactor_no':
     case 'contactor_nc':
       return s(27, 78, 'din', 3, C.control, 'Rơ le trung gian');

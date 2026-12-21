@@ -5,7 +5,7 @@ import { Circle, Group, Layer, Line, Rect, Stage, Text } from 'react-konva';
 import type Konva from 'konva';
 import { useStore } from '../store';
 import { SYMBOL_BY_TYPE, SYMBOL_GRID, defOf } from '../data/symbolLibrary';
-import { boxOf, isDevicePoint, withBoxContents } from '../blackBox';
+import { boxOf, isDevicePoint, terminalDevice, withBoxContents } from '../blackBox';
 import { getPinAbsolute, routeWire, snapSymbolPosition } from '../geometry';
 import { findAutoPairs, pairKey, placedPins, symbolBox } from '../autoConnect';
 import { wireNets } from '../connections';
@@ -156,7 +156,9 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
   const inBoxOfSameTag = useMemo(
     () =>
       new Set(
-        sheet.symbols.filter((sym) => isDevicePoint(sym) && boxOf(sheet.symbols, sym)?.tag === sym.tag).map((sym) => sym.id),
+        sheet.symbols
+          .filter((sym) => (isDevicePoint(sym) && boxOf(sheet.symbols, sym)?.tag === sym.tag) || terminalDevice(sheet.symbols, sym))
+          .map((sym) => sym.id),
       ),
     [sheet.symbols],
   );

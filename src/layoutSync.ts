@@ -2,6 +2,7 @@ import { deviceMount, mountOf } from './panelArrange';
 import { v4 as uuid } from 'uuid';
 import type { DeviceDef, DeviceInstance, PanelSheet, Project, SchematicSheet, SymbolDef } from './types';
 import { defOf } from './data/symbolLibrary';
+import { terminalDevice } from './blackBox';
 import { DEVICE_BY_TYPE, deviceBox } from './data/deviceLibrary';
 import { findPart, partDeviceType } from './partLibrary';
 
@@ -23,8 +24,9 @@ const PART: Record<string, [device: string, rank: number]> = {
   surge_arrester_3p: ['surge_arrester', 2],
   surge_arrester_4p: ['surge_arrester', 2],
   contactor_3p: ['contactor_small', 1],
-  // A coil without main contacts is an auxiliary relay.
-  contactor_coil: ['relay', 2],
+  // The contactor coil is the contactor even where its main contacts are not drawn.
+  contactor_coil: ['contactor_small', 2],
+  relay_coil: ['relay', 2],
   timer_coil: ['relay', 2],
   contactor_no: ['relay', 6],
   contactor_nc: ['relay', 6],
@@ -90,7 +92,7 @@ export function schematicParts(sheets: SchematicSheet[]): Map<string, LayoutPart
       const tag = sym.tag?.trim();
       if (!def || !tag || def.potential || def.connection || OUTSIDE.has(def.type)) continue;
       // Connection points of a black box are part of that device, not a terminal strip.
-      if (def.devicePoint) continue;
+      if (def.devicePoint || terminalDevice(sheet.symbols, sym)) continue;
       if (def.autoNumberSpec) {
         const set = strips.get(tag) ?? new Set<string>();
         if (sym.spec?.trim()) set.add(sym.spec.trim());

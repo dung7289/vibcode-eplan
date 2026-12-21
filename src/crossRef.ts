@@ -21,6 +21,9 @@ export interface ContactCount {
 const COILS: Record<string, ContactCount> = {
   // A typical contactor (LS MC-9b … MC-32a): 3 main poles + 1 NO + 1 NC auxiliary.
   contactor_coil: { main: 1, no: 1, nc: 1 },
+  // An auxiliary (control) relay (MY4 style): 4 changeover contacts, common 9-12,
+  // NO 5-9 … 8-12, NC 1-9 … 4-12.
+  relay_coil: { main: 0, no: 4, nc: 4 },
   timer_coil: { main: 0, no: 1, nc: 1 },
   thermal_relay: { main: 0, no: 0, nc: 1 },
 };
@@ -36,8 +39,8 @@ const CONTACTS: Record<string, ContactKind> = {
 /** Which coil types a contact symbol can belong to. */
 const OWNERS: Record<string, string[]> = {
   contactor_3p: ['contactor_coil'],
-  contactor_no: ['contactor_coil', 'timer_coil'],
-  contactor_nc: ['contactor_coil', 'timer_coil'],
+  contactor_no: ['contactor_coil', 'relay_coil', 'timer_coil'],
+  contactor_nc: ['contactor_coil', 'relay_coil', 'timer_coil'],
   thermal_nc: ['thermal_relay'],
 };
 
@@ -135,18 +138,39 @@ function sequenceOf(label: string): number | null {
   return Number.isInteger(n) && n >= 10 && n < 100 ? Math.floor(n / 10) : null;
 }
 
+/** Relay contact k (1-4): common 8+k, NO 4+k, NC k. */
+const RELAY_CONTACTS = 4;
+const relayPair = (kind: 'no' | 'nc', k: number): [string, string] => [String(kind === 'no' ? 4 + k : k), String(8 + k)];
+/** Which changeover contact (1-4) a relay row belongs to, for listing them in order. */
+function relayIndex(r: { top: string; bottom: string }): number {
+  const c = Number(r.bottom);
+  if (Number.isInteger(c) && c >= 9 && c <= 12) return c - 8;
+  return (sequenceOf(r.top) ?? 99) + RELAY_CONTACTS;
+}
+
 /**
  * Next free contact numbers of a device, IEC 60947 style: each auxiliary contact takes the
  * next unused sequence digit, NO ends in 3-4 and NC in 1-2 (13-14, 21-22, 33-34 …).
+ * A relay (MY4 style) has 4 changeover contacts: NO 5-9, 6-10, 7-11, 8-12 and NC 1-9,
+ * 2-10, 3-11, 4-12; contact k is used up as NO by its 4+k and as NC by its k.
  * An overload relay's contacts are 95-96 (NC) and 97-98 (NO).
+ * `used`: connection point numbers already used on the device (both ends of each contact).
  */
-export function freeContactLabels(coilType: string, kind: 'no' | 'nc', usedTops: string[], count = 1): [string, string][] {
+export function freeContactLabels(coilType: string, kind: 'no' | 'nc', used: string[], count = 1): [string, string][] {
   if (coilType === 'thermal_relay') {
     const pair: [string, string] = kind === 'nc' ? ['95', '96'] : ['97', '98'];
     return Array.from({ length: count }, () => pair);
   }
-  const taken = new Set(usedTops.map(sequenceOf).filter((s): s is number => s !== null));
   const out: [string, string][] = [];
+  if (coilType === 'relay_coil') {
+    const taken = new Set(used);
+    for (let k = 1; k <= RELAY_CONTACTS && out.length < count; k++) {
+      const pair = relayPair(kind, k);
+      if (!taken.has(pair[0])) out.push(pair);
+    }
+    return out;
+  }
+  const taken = new Set(used.map(sequenceOf).filter((s): s is number => s !== null));
   for (let s = 1; s <= 9 && out.length < count; s++) {
     if (taken.has(s)) continue;
     taken.add(s);
@@ -225,17 +249,22 @@ export function buildCrossRefs(sheets: SchematicSheet[]): CrossRefs {
 
     // Contacts the device has but the drawings do not use yet.
     if (used.main < capacity.main) for (const [top, bottom] of MAIN_FREE) rows.main.push({ kind: 'main', top, bottom });
-    const tops = [...rows.no, ...rows.nc].map((r) => r.top);
+    const labels = [...rows.no, ...rows.nc].flatMap((r) => [r.top, r.bottom]);
     for (const kind of ['no', 'nc'] as const) {
-      const free = freeContactLabels(coil.sym.type, kind, tops, Math.max(0, capacity[kind] - used[kind]));
+      const free = freeContactLabels(coil.sym.type, kind, labels, Math.max(0, capacity[kind] - used[kind]));
       for (const [top, bottom] of free) {
-        tops.push(top);
+        labels.push(top, bottom);
         rows[kind].push({ kind, top, bottom });
       }
     }
+    // A relay lists its changeover contacts in order: 5-9, 1-9, 6-10, 2-10 …
+    const aux =
+      coil.sym.type === 'relay_coil'
+        ? [...rows.no, ...rows.nc].sort((a, b) => relayIndex(a) - relayIndex(b) || (a.kind === 'no' ? -1 : 1))
+        : [...rows.no, ...rows.nc];
 
     for (const dup of coilEntries.slice(1)) problems.push(`Trùng ${ownerName(coil.sym.type)} ${coil.sym.tag}: ${coil.at.ref} và ${dup.at.ref}`);
-    const info: CoilInfo = { tag: coil.sym.tag, capacity, used, rows: [...rows.main, ...rows.no, ...rows.nc], problems };
+    const info: CoilInfo = { tag: coil.sym.tag, capacity, used, rows: [...rows.main, ...aux], problems };
     for (const c of coilEntries) coils.set(c.sym.id, info);
   }
 
@@ -293,13 +322,22 @@ function buildPotentialRefs(sheets: SchematicSheet[]): Map<string, PotentialInfo
 
 /** Free numbers for one more contact of `kind` on the coil tagged `tag` (null: none left / main contact). */
 export function nextContactLabels(sheets: SchematicSheet[], tag: string, kind: ContactKind, exceptId?: string): [string, string] | null {
-  if (kind === 'main') return null;
+  return freeContactPairs(sheets, tag, kind, exceptId, 1)[0] ?? null;
+}
+
+/**
+ * Contact number pairs of `kind` the coil tagged `tag` still has free (other contacts than
+ * `exceptId` count as used): what a contact of it can be switched to. Up to `count`, by
+ * default as many as the device has of that kind.
+ */
+export function freeContactPairs(sheets: SchematicSheet[], tag: string, kind: ContactKind, exceptId?: string, count?: number): [string, string][] {
+  if (kind === 'main') return [];
   const k = tagKey(tag);
   const all = sheets.flatMap((sh) => sh.symbols).filter((s) => tagKey(s.tag) === k);
   const coil = all.find((s) => isCoil(s.type));
-  if (!coil) return null;
-  const tops = all
+  if (!coil) return [];
+  const labels = all
     .filter((s) => s.id !== exceptId && (contactKind(s.type) === 'no' || contactKind(s.type) === 'nc'))
-    .flatMap((s) => contactPairs(s).map((p) => p[0]));
-  return freeContactLabels(coil.type, kind, tops, 1)[0] ?? null;
+    .flatMap((s) => contactPairs(s).flat());
+  return freeContactLabels(coil.type, kind, labels, count ?? Math.max(1, capacityOf(coil)[kind]));
 }

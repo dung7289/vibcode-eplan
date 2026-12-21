@@ -460,6 +460,11 @@ input {
   font: inherit;
 }
 
+.field select.pin-pairs {
+  margin-top: 4px;
+  color: var(--accent);
+}
+
 .field-row {
   flex-wrap: wrap;
 }
@@ -624,6 +629,15 @@ button.link {
 
 .numbering-field input {
   font-family: Consolas, monospace;
+}
+
+.numbering-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+  font-size: 13px;
+  cursor: pointer;
 }
 
 .numbering-preview {
@@ -1591,6 +1605,12 @@ td.issue-info,
 }
 .tree-rename:hover {
   color: var(--accent);
+}
+.tree-rename + .tree-delete {
+  margin-left: 0;
+}
+.tree-delete:hover {
+  color: var(--danger);
 }
 .page-tree-edit {
   flex: 1;

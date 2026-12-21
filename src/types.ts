@@ -384,6 +384,11 @@ export interface PartGraphic {
 export interface NumberingSettings {
   tagPattern: string;
   wirePattern: string;
+  /**
+   * Power circuit wires (motor feeders) numbered by phase: L1-1, L2-1, L3-1 between two
+   * devices, L1-2, L2-2, L3-2 after the next one… Default on.
+   */
+  powerByPhase?: boolean;
 }
 
 export interface Project {

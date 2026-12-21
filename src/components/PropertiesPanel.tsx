@@ -6,7 +6,10 @@ import { deviceMount } from '../panelArrange';
 import { defOf, TERMINAL_CATEGORY } from '../data/symbolLibrary';
 import { PX_PER_MM } from './SheetFrame';
 import { CrossRefPanel } from './CrossRefPanel';
+import { contactKind, freeContactPairs } from '../crossRef';
+import type { SymbolInstance } from '../types';
 import { netPotentials, wireNets } from '../connections';
+import { terminalDevice } from '../blackBox';
 import { PartPicker } from './PartPicker';
 import { BoxAddressFields, DevicePointFields, PlcLinkFields } from './PlcPointFields';
 
@@ -89,6 +92,7 @@ export function PropertiesPanel({ sheetId }: { sheetId: string }) {
     if (!symbol) return null;
     const def = defOf(symbol);
     if (!def) return null;
+    const device = terminalDevice(sheet.symbols, symbol);
     return (
       <div className="properties">
         <h3>Thuộc tính ký hiệu</h3>
@@ -96,10 +100,17 @@ export function PropertiesPanel({ sheetId }: { sheetId: string }) {
           <label>Loại</label>
           <div>{def.label}</div>
         </div>
-        <div className="field">
-          <label>{def.potential ? 'Tên đường dây (cũng là số dây)' : 'Mã hiệu (tag)'}</label>
-          <input value={symbol.tag} onChange={(e) => updateSymbol(sheetId, symbol.id, { tag: e.target.value })} />
-        </div>
+        {device ? (
+          <p className="palette-hint">
+            Cầu đấu của thiết bị {device.tag || '(chưa đặt mã)'}: không cần tên dãy, chỉ cần số cầu đấu (ghi là{' '}
+            {device.tag}:{symbol.spec || '…'}).
+          </p>
+        ) : (
+          <div className="field">
+            <label>{def.potential ? 'Tên đường dây (cũng là số dây)' : 'Mã hiệu (tag)'}</label>
+            <input value={symbol.tag} onChange={(e) => updateSymbol(sheetId, symbol.id, { tag: e.target.value })} />
+          </div>
+        )}
         {def.potential ? (
           <>
             <div className="potential-names">
@@ -158,20 +169,7 @@ export function PropertiesPanel({ sheetId }: { sheetId: string }) {
             </p>
           </>
         )}
-        {def.pins.some((p) => p.label) && (
-          <div className="field">
-            <label>Số chân (cách nhau dấu phẩy)</label>
-            <input
-              value={def.pins.map((p, i) => symbol.pinLabels?.[i] || p.label || '').join(',')}
-              placeholder={def.pins.map((p) => p.label ?? '').join(',')}
-              onChange={(e) => {
-                const parts = e.target.value.split(',').map((t) => t.trim());
-                const labels = def.pins.map((p, i) => (parts[i] && parts[i] !== p.label ? parts[i] : ''));
-                updateSymbol(sheetId, symbol.id, { pinLabels: labels.some(Boolean) ? labels : undefined });
-              }}
-            />
-          </div>
-        )}
+        {def.pins.some((p) => p.label) && <PinLabelsField key={symbol.id} sheetId={sheetId} symbol={symbol} />}
         <CrossRefPanel sheetId={sheetId} symbol={symbol} />
         <div className="field-row">
           {!def.resizable && (
@@ -190,7 +188,7 @@ export function PropertiesPanel({ sheetId }: { sheetId: string }) {
 
   const wire = sheet.wires.find((w) => w.id === selection.id);
   if (!wire) return null;
-  const nets = wireNets(sheet.symbols, sheet.wires);
+  const nets = wireNets(sheet.symbols, sheet.wires, { throughTerminals: true });
   const lineName = netPotentials(sheet.symbols, sheet.wires, nets).names.get(nets.get(wire.id)!);
   return (
     <div className="properties">
@@ -236,5 +234,59 @@ function DoorMountField({ tag }: { tag: string }) {
       <input type="checkbox" checked={on} onChange={(e) => setOnDoor(devices.map((d) => d.id), e.target.checked)} /> Lắp trên mặt
       tủ (cửa)
     </label>
+  );
+}
+
+/**
+ * "Số chân": typed freely (a pin may be cleared while typing), saved on Enter / leaving the
+ * field; an empty pin goes back to the symbol's own number. A contact of a coil also lists
+ * the number pairs its device still has free.
+ */
+function PinLabelsField({ sheetId, symbol }: { sheetId: string; symbol: SymbolInstance }) {
+  const updateSymbol = useStore((s) => s.updateSymbol);
+  const sheets = useStore((s) => s.project.schematicSheets);
+  const def = defOf(symbol)!;
+  const shown = def.pins.map((p, i) => symbol.pinLabels?.[i] || p.label || '').join(',');
+  const [draft, setDraft] = useState<string | null>(null);
+  const save = (text: string) => {
+    setDraft(null);
+    const parts = text.split(',').map((t) => t.trim());
+    const labels = def.pins.map((p, i) => (parts[i] && parts[i] !== p.label ? parts[i] : ''));
+    updateSymbol(sheetId, symbol.id, { pinLabels: labels.some(Boolean) ? labels : undefined });
+  };
+  const kind = contactKind(symbol.type);
+  const current = shown.split(',').slice(0, 2).join('-');
+  const free = (kind && kind !== 'main' && symbol.tag.trim() ? freeContactPairs(sheets, symbol.tag, kind, symbol.id) : []).filter(
+    (p) => p.join('-') !== current,
+  );
+  return (
+    <div className="field">
+      <label>Số chân (cách nhau dấu phẩy)</label>
+      <input
+        value={draft ?? shown}
+        placeholder={def.pins.map((p) => p.label ?? '').join(',')}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => draft !== null && save(draft)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') setDraft(null);
+        }}
+      />
+      {free.length > 0 && def.pins.length === 2 && (
+        <select
+          className="pin-pairs"
+          value=""
+          onChange={(e) => e.target.value && save(e.target.value)}
+          title="Các cặp số chân thiết bị này còn chưa dùng"
+        >
+          <option value="">Đổi sang cặp còn trống… (đang {current})</option>
+          {free.map(([a, b]) => (
+            <option key={`${a}-${b}`} value={`${a},${b}`}>
+              {a}-{b}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
   );
 }

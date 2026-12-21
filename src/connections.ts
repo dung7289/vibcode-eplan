@@ -1,4 +1,4 @@
-import { SYMBOL_BY_TYPE } from './data/symbolLibrary';
+import { SYMBOL_BY_TYPE, TERMINAL_CATEGORY } from './data/symbolLibrary';
 import { endpointLabel, getPinAbsolute } from './geometry';
 import type { SymbolInstance, Wire, WireEndpoint } from './types';
 
@@ -15,13 +15,24 @@ export function isConnectionSymbol(type: string): boolean {
 }
 
 /** Electrical node of a wire end: the whole connection symbol, or one device pin. */
-function nodeOf(symbols: Map<string, SymbolInstance>, e: WireEndpoint): string {
+function nodeOf(symbols: Map<string, SymbolInstance>, e: WireEndpoint, throughTerminals: boolean): string {
   const sym = symbols.get(e.symbolId);
-  return sym && isConnectionSymbol(sym.type) ? `c:${e.symbolId}` : `p:${e.symbolId}:${e.pinId}`;
+  if (sym && isConnectionSymbol(sym.type)) return `c:${e.symbolId}`;
+  if (throughTerminals && sym && SYMBOL_BY_TYPE[sym.type]?.category === TERMINAL_CATEGORY) return `t:${e.symbolId}`;
+  return `p:${e.symbolId}:${e.pinId}`;
+}
+
+export interface NetOptions {
+  /**
+   * A terminal passes its wire number on: the wires above and below terminal -X1:1 are one
+   * connection for numbering (as in EPLAN), though the wire list still shows each piece.
+   */
+  throughTerminals?: boolean;
 }
 
 /** wire id → id of the connection (net) it belongs to. */
-export function wireNets(symbols: SymbolInstance[], wires: Wire[]): Map<string, string> {
+export function wireNets(symbols: SymbolInstance[], wires: Wire[], opts: NetOptions = {}): Map<string, string> {
+  const through = !!opts.throughTerminals;
   const byId = new Map(symbols.map((s) => [s.id, s]));
   const parent = new Map<string, string>();
   const find = (k: string): string => {
@@ -35,8 +46,8 @@ export function wireNets(symbols: SymbolInstance[], wires: Wire[]): Map<string, 
     const rb = find(b);
     if (ra !== rb) parent.set(ra, rb);
   };
-  for (const w of wires) union(nodeOf(byId, w.from), nodeOf(byId, w.to));
-  return new Map(wires.map((w) => [w.id, find(nodeOf(byId, w.from))]));
+  for (const w of wires) union(nodeOf(byId, w.from, through), nodeOf(byId, w.to, through));
+  return new Map(wires.map((w) => [w.id, find(nodeOf(byId, w.from, through))]));
 }
 
 /**
@@ -120,7 +131,7 @@ export function netPotentials(
 
 /** Every wire on a connection with a start point carries the point's name as its number. */
 export function applyPotentialNumbers(symbols: SymbolInstance[], wires: Wire[]): Wire[] {
-  const nets = wireNets(symbols, wires);
+  const nets = wireNets(symbols, wires, { throughTerminals: true });
   const { names } = netPotentials(symbols, wires, nets);
   if (names.size === 0) return wires;
   let changed = false;
@@ -149,7 +160,7 @@ export function fillConnectionNumbers(
 ): Wire[] {
   if (fresh.size === 0) return wires;
   wires = wires.map((w) => (fresh.has(w.id) ? { ...w, number: '' } : w));
-  const nets = wireNets(symbols, wires);
+  const nets = wireNets(symbols, wires, { throughTerminals: true });
   const byId = new Map(symbols.map((s) => [s.id, s]));
   // A line named by a start point (L1, N…) never takes a counter number.
   const numberOf = new Map<string, string>(netPotentials(symbols, wires, nets).names);

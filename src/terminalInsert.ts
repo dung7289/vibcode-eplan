@@ -186,7 +186,9 @@ export function terminalsAcross(
  * `gap` apart from the next.
  */
 export function stripTagsToHide(symbols: SymbolInstance[], gap = 100): Set<string> {
-  const terms = symbols.filter((s) => SYMBOL_BY_TYPE[s.type]?.autoNumberSpec && s.tag.trim());
+  // Terminals inside a device (black box) show no strip name at all: leave them out.
+  const boxes = new Set(symbols.filter((s) => SYMBOL_BY_TYPE[s.type]?.resizable).map((s) => s.id));
+  const terms = symbols.filter((s) => SYMBOL_BY_TYPE[s.type]?.autoNumberSpec && s.tag.trim() && !(s.box && boxes.has(s.box)));
   const hide = new Set<string>();
   const num = (s: SymbolInstance) => {
     const n = parseFloat(s.spec);

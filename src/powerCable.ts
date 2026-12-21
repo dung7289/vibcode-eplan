@@ -42,6 +42,29 @@ function partnerPin(type: string, pinId: string): string | null {
   return `p${n % 2 ? n + 1 : n - 1}`;
 }
 
+/**
+ * Phase (1-3) a power pin carries: the pole of a breaker / contactor / overload relay
+ * (1-2 → L1, 3-4 → L2, 5-6 → L3), L1-L3 / U-V-W of a drive, U1-V1-W1 of a motor.
+ * `out`: the pin is on the load side of its device (2, 4, 6 / U, V, W).
+ */
+export function powerPinPhase(type: string, pinId: string): { phase: number; out: boolean } | null {
+  if (type === 'vfd' || type === 'soft_starter') {
+    const i = ['l1', 'l2', 'l3'].indexOf(pinId);
+    if (i >= 0) return { phase: i + 1, out: false };
+    const o = ['u', 'v', 'w'].indexOf(pinId);
+    return o >= 0 ? { phase: o + 1, out: true } : null;
+  }
+  if (type === 'motor') {
+    const i = ['p1', 'p2', 'p3'].indexOf(pinId);
+    return i >= 0 ? { phase: i + 1, out: false } : null;
+  }
+  if (!ROLE[type]) return null;
+  const m = /^p(\d+)$/.exec(pinId);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 1 && n <= 6 ? { phase: Math.ceil(n / 2), out: n % 2 === 0 } : null;
+}
+
 // ---------------------------------------------------------------------------
 // Reading ratings from the spec text
 // ---------------------------------------------------------------------------

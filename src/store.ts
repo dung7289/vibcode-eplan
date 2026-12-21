@@ -33,6 +33,7 @@ import { findPart, partDeviceType, partLetter, partSymbols, withProjectPart } fr
 import {
   createSymbolNamer,
   createWireNamer,
+  numberFreshPowerWires,
   nextDeviceTag,
   nextName,
   nextSimilarName,
@@ -104,6 +105,8 @@ interface Store {
   addDoorSheet: (panelId: string) => void;
   renameSheet: (kind: 'schematic' | 'panel', id: string, name: string) => void;
   duplicateSheet: (id: string) => void;
+  /** Delete a page (a cabinet takes its door with it). The last page of each kind stays. */
+  deleteSheet: (kind: 'schematic' | 'panel', id: string) => void;
   duplicatePanel: (id: string) => void;
 
   addSymbol: (sheetId: string, type: string, x: number, y: number) => void;
@@ -188,11 +191,16 @@ interface Store {
 /** Re-evaluate one sheet's auto wires; new ones are numbered by the project's wire rule. */
 function autoConnectSheet(project: Project, sheetId: string): Project {
   const nameWire = createWireNamer(project, sheetId);
+  const before = wireIds(project, sheetId);
   return withPotentials(
-    {
-      ...project,
-      schematicSheets: project.schematicSheets.map((sh) => (sh.id === sheetId ? applyAutoConnect(sh, nameWire) : sh)),
-    },
+    withFreshPowerNumbers(
+      {
+        ...project,
+        schematicSheets: project.schematicSheets.map((sh) => (sh.id === sheetId ? applyAutoConnect(sh, nameWire) : sh)),
+      },
+      sheetId,
+      before,
+    ),
     sheetId,
   );
 }
@@ -211,12 +219,23 @@ function withPotentials(project: Project, sheetId: string): Project {
 
 /** Apply `update` to one schematic sheet, then (if autoconnect is on) refresh its auto wires. */
 function changeSheet(s: Store, sheetId: string, update: (sheet: SchematicSheet) => SchematicSheet): { project: Project } {
+  const before = wireIds(s.project, sheetId);
   let project = {
     ...s.project,
     schematicSheets: s.project.schematicSheets.map((sh) => (sh.id === sheetId ? update(sh) : sh)),
   };
   if (s.autoConnect) project = autoConnectSheet(project, sheetId);
-  return { project: withPotentials(project, sheetId) };
+  return { project: withPotentials(withFreshPowerNumbers(project, sheetId, before), sheetId) };
+}
+
+function wireIds(project: Project, sheetId: string): Set<string> {
+  return new Set(project.schematicSheets.find((sh) => sh.id === sheetId)?.wires.map((w) => w.id) ?? []);
+}
+
+/** Wires of page `sheetId` that are not in `before` and are power wires get L1-k, L2-k, L3-k. */
+function withFreshPowerNumbers(project: Project, sheetId: string, before: Set<string>): Project {
+  const fresh = new Set(project.schematicSheets.find((sh) => sh.id === sheetId)?.wires.filter((w) => !before.has(w.id)).map((w) => w.id));
+  return numberFreshPowerWires(project, sheetId, fresh);
 }
 
 /**
@@ -261,6 +280,16 @@ function remapPairKey(key: string, idMap: Map<string, string>): string | null {
 }
 
 /**
+ * Does a copied connection point / terminal keep its name? Yes for a device's pins and for
+ * terminals inside a copied device or named by text; a plain numbered terminal counts on.
+ */
+function keepsSpecOnCopy(def: { devicePoint?: boolean }, spec: string, inCopiedBox: boolean): boolean {
+  const s = spec.trim();
+  if (!s) return false;
+  return !!def.devicePoint || inCopiedBox || !/^\d+$/.test(s);
+}
+
+/**
  * Copies of `symbols` (moved by dx, dy) for page `sheetId`, with new ids, tags by the
  * naming rule (symbols that shared a tag share the new one) and the wires between them
  * renumbered by the wire rule.
@@ -291,8 +320,9 @@ function cloneSymbols(
       if (!tagMap.has(sym.tag)) tagMap.set(sym.tag, namer.tag(def, page, symbolCenter(moved).x, sym.tag));
       return { ...moved, tag: tagMap.get(sym.tag)! };
     }
-    // A connection point copied with its device keeps its designation (X10:1).
-    if (def.autoNumberSpec && !(box && def.devicePoint)) return { ...moved, spec: namer.spec(def, sym.tag) };
+    // Terminal names the user gave stay (PE, L+, or inside a copied device); only a numbered
+    // strip counts on (X1:1 → X1:4). Device points keep theirs (tag branch above).
+    if (def.autoNumberSpec && keepsSpecOnCopy(def, sym.spec, !!box) === false) return { ...moved, spec: namer.spec(def, sym.tag) };
     return moved;
   });
 
@@ -518,8 +548,33 @@ export const useStore = create<Store>((set) => ({
         ),
       };
       if (s.autoConnect) project = autoConnectSheet(project, copy.id);
-      project = withPotentials(project, copy.id);
+      project = withPotentials(withFreshPowerNumbers(project, copy.id, new Set()), copy.id);
       return { project, activeSheetId: copy.id, selection: null, selectedIds: [], pendingWire: null };
+    }),
+
+  deleteSheet: (kind, id) =>
+    set((s) => {
+      if (kind === 'schematic') {
+        const list = s.project.schematicSheets;
+        const i = list.findIndex((sh) => sh.id === id);
+        if (i < 0 || list.length <= 1) return {};
+        const rest = list.filter((sh) => sh.id !== id);
+        const activeSheetId = s.activeSheetId === id ? rest[Math.min(i, rest.length - 1)].id : s.activeSheetId;
+        return {
+          project: { ...s.project, schematicSheets: rest },
+          activeSheetId,
+          selection: null,
+          selectedIds: [],
+          pendingWire: null,
+        };
+      }
+      const list = s.project.panelSheets;
+      const i = list.findIndex((p) => p.id === id);
+      const gone = new Set([id, ...list.filter((p) => p.door && p.ofPanel === id).map((p) => p.id)]);
+      const rest = list.filter((p) => !gone.has(p.id));
+      if (i < 0 || !rest.some((p) => !p.door)) return {};
+      const activePanelId = gone.has(s.activePanelId) ? rest[Math.min(i, rest.length - 1)].id : s.activePanelId;
+      return { project: { ...s.project, panelSheets: rest }, activePanelId, selection: null, selectedIds: [] };
     }),
 
   duplicatePanel: (id) =>
@@ -731,10 +786,14 @@ export const useStore = create<Store>((set) => ({
       return {
         pendingWire: null,
         project: withPotentials(
-          {
-            ...s.project,
-            schematicSheets: s.project.schematicSheets.map((sh) => (sh.id === sheetId ? { ...sh, wires } : sh)),
-          },
+          withFreshPowerNumbers(
+            {
+              ...s.project,
+              schematicSheets: s.project.schematicSheets.map((sh) => (sh.id === sheetId ? { ...sh, wires } : sh)),
+            },
+            sheetId,
+            new Set(sheet.wires.map((w) => w.id)),
+          ),
           sheetId,
         ),
       };
@@ -749,8 +808,9 @@ export const useStore = create<Store>((set) => ({
         ...s.project,
         schematicSheets: s.project.schematicSheets.map((sh) => {
           if (sh.id !== sheetId) return sh;
-          // A new number applies to the whole connection (all wires through the same T / angle).
-          const nets = patch.number !== undefined ? wireNets(sh.symbols, sh.wires) : null;
+          // A new number applies to the whole connection (all wires through the same T / angle
+          // and on through terminals).
+          const nets = patch.number !== undefined ? wireNets(sh.symbols, sh.wires, { throughTerminals: true }) : null;
           const net = nets?.get(id);
           return {
             ...sh,

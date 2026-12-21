@@ -2,7 +2,7 @@
 // points and other symbols. What was placed or dropped into it belongs to it (stored in
 // SymbolInstance.box): moves, copies and deletes with it, and its connection points carry
 // its tag (-A1:1, -A1:2 …). Moving a box over other symbols does not take them in.
-import { SYMBOL_BY_TYPE, defOf } from './data/symbolLibrary';
+import { SYMBOL_BY_TYPE, TERMINAL_CATEGORY, defOf } from './data/symbolLibrary';
 import { symbolBox } from './autoConnect';
 import { createSymbolNamer, symbolCenter } from './numbering';
 import type { Project, SymbolInstance } from './types';
@@ -53,6 +53,14 @@ export function boxOf(symbols: SymbolInstance[], sym: SymbolInstance): SymbolIns
   return sym.box ? symbols.find((b) => b.id === sym.box && isBlackBox(b)) : undefined;
 }
 
+/**
+ * The device (black box) a terminal sits in: its terminals are numbered points of that
+ * device (R, S, T, U …), not a terminal strip of the panel, so they need no strip name.
+ */
+export function terminalDevice(symbols: SymbolInstance[], sym: SymbolInstance): SymbolInstance | undefined {
+  return SYMBOL_BY_TYPE[sym.type]?.category === TERMINAL_CATEGORY ? boxOf(symbols, sym) : undefined;
+}
+
 /** `ids` plus everything that belongs to the black boxes among them (boxes in boxes too). */
 export function withBoxContents(symbols: SymbolInstance[], ids: string[]): string[] {
   const out = new Set(ids);
@@ -98,6 +106,9 @@ export function assignBoxes(project: Project, symbols: SymbolInstance[], ids: st
     if (box?.id === sym.box) return sym;
     const next: SymbolInstance = { ...sym, box: box?.id };
     if (!box || !isDevicePoint(sym) || box.tag === sym.tag) return next;
+    // A pin name the user gave (R, COM, 13…) stays unless that device already has it.
+    const taken = symbols.some((o) => o.id !== sym.id && o.box === box.id && isDevicePoint(o) && o.spec.trim() === sym.spec.trim());
+    if (sym.spec.trim() && !taken) return { ...next, tag: box.tag };
     namer ??= createSymbolNamer(project);
     return { ...next, tag: box.tag, spec: namer.spec(SYMBOL_BY_TYPE[sym.type], box.tag) };
   });
