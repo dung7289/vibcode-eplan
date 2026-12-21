@@ -220,6 +220,28 @@ export function emaLayoutGraphic(ema: string, file?: string): PartGraphic | unde
       texts.push({ x: ox, y: oy, s, h, r: (-ang * 180) / Math.PI });
     }
   }
+  // Some maker macros hold stray pieces far outside the device (a very flat ellipse 800 mm
+  // long in the S7-1200 G2): drop what reaches well beyond the placement area.
+  if (place) {
+    const p = place;
+    const tol = Math.max(5, 0.1 * Math.max(p.maxX - p.minX, p.maxY - p.minY));
+    const fits = (xs: number[], ys: number[]) =>
+      Math.min(...xs) >= p.minX - tol && Math.max(...xs) <= p.maxX + tol && Math.min(...ys) >= p.minY - tol && Math.max(...ys) <= p.maxY + tol;
+    const keptLines = lines.filter((l) => fits(l.filter((_, i) => i % 2 === 0), l.filter((_, i) => i % 2 === 1)));
+    const keptArcs = arcs.filter(([cx, cy, r, s, e]) => {
+      const xs: number[] = [];
+      const ys: number[] = [];
+      const span = e > s ? e - s : e - s + 360;
+      for (let k = 0; k <= 16; k++) {
+        const t = ((s + (span * k) / 16) * Math.PI) / 180;
+        xs.push(cx + r * Math.cos(t));
+        ys.push(cy + r * Math.sin(t));
+      }
+      return fits(xs, ys);
+    });
+    lines.splice(0, lines.length, ...keptLines);
+    arcs.splice(0, arcs.length, ...keptArcs);
+  }
   if (!lines.length && !arcs.length) return undefined;
   const box = place ?? geo;
   const w = box.maxX - box.minX;
