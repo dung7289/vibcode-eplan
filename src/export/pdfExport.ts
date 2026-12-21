@@ -5,6 +5,7 @@ import { useStore } from '../store';
 import { frameGeom, paperLabel } from '../paper';
 import type { DeviceInstance, PanelSheet, PaperSetting } from '../types';
 import { cableList, panelLegend, terminalDiagram } from '../reports';
+import { panelSections } from '../panelSections';
 import { layoutDimensions } from '../panelArrange';
 import { dimBounds, resolveDim } from '../panelDims';
 import { DEVICE_BY_TYPE, deviceBox } from '../data/deviceLibrary';
@@ -144,6 +145,13 @@ function drawStageVector(doc: jsPDF, stage: Konva.Stage, paper: PaperSetting | u
   stage.scale({ x: 1, y: 1 });
   ctx.save();
   ctx.scale(g.wMm / g.w, g.hMm / g.h);
+  // jsPDF writes a dash pattern as given, in mm, without the page scale: a 10 px dash
+  // would come out 10 mm long and dashed frames (black box) fall apart. Scale it here.
+  const k = g.wMm / g.w;
+  const dashCtx = ctx as unknown as { setLineDash: (dash: number[]) => void };
+  const ownDash = Object.prototype.hasOwnProperty.call(ctx, 'setLineDash');
+  const setLineDash = dashCtx.setLineDash;
+  dashCtx.setLineDash = (dash: number[]) => setLineDash.call(ctx, dash.map((v) => v * k));
   try {
     for (const layer of layers) {
       if (!layer.isVisible()) continue;
@@ -156,6 +164,8 @@ function drawStageVector(doc: jsPDF, stage: Konva.Stage, paper: PaperSetting | u
       }
     }
   } finally {
+    if (ownDash) dashCtx.setLineDash = setLineDash;
+    else delete (dashCtx as { setLineDash?: unknown }).setLineDash;
     ctx.restore();
     stage.scale({ x: saved.scaleX, y: saved.scaleY });
     stage.position({ x: saved.x, y: saved.y });
@@ -188,7 +198,8 @@ function panelCrop(panel: PanelSheet) {
     y2 = Math.max(y2, b.y2);
   }
   const m = 15; // tags written under the devices
-  return { x: x1 - m, y: y1 - m, w: x2 - x1 + 2 * m, h: y2 - y1 + 2 * m };
+  const mt = panel.sections?.length ? 30 : m; // section names above a multi-section cabinet
+  return { x: x1 - m, y: y1 - mt, w: x2 - x1 + 2 * m, h: y2 - y1 + m + mt };
 }
 
 /** The panel at 1:1 (1 px = 1 mm) as a canvas, without grid and staging area. */
@@ -418,6 +429,7 @@ export async function buildProjectPdf(): Promise<{ doc: jsPDF; fileName: string 
             xs,
             ys,
             dims: panel.dims?.map((d) => resolveDim(d, panel)),
+            sections: panelSections(panel),
           },
           footer(String(page), `${panel.door ? 'Mặt cửa' : 'Bố trí tủ'}: ${panel.name}`),
         );
@@ -445,6 +457,7 @@ export async function buildProjectPdf(): Promise<{ doc: jsPDF; fileName: string 
             rows: plan.holeRows,
             xs,
             ys,
+            sections: panelSections(panel),
           },
           footer(String(page), `Khoét lỗ cửa: ${panel.name}`),
         );

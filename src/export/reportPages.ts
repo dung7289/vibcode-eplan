@@ -402,6 +402,37 @@ export interface PanelPageInput {
   ys: number[];
   /** Dimensions the user placed with the measure tool. */
   dims?: PanelDim[];
+  /** Multi-section cabinet: the sections (left edge and width, panel mm). */
+  sections?: SectionDim[];
+}
+
+export interface SectionDim {
+  name: string;
+  x: number;
+  widthMm: number;
+}
+
+/**
+ * Width dimensions above a panel / door: one per section of a multi-section cabinet with the
+ * overall width above them, or the overall width alone. `y` is the lowest dimension line.
+ */
+function widthDims(ctx: CanvasRenderingContext2D, px: number, py: number, k: number, widthMm: number, y: number, sections?: SectionDim[]) {
+  const ext = (x: number, to: number) => {
+    ctx.moveTo(x, py - 1);
+    ctx.lineTo(x, to - 1.5);
+  };
+  ctx.lineWidth = 0.15;
+  const multi = sections && sections.length > 1;
+  const top = multi ? y - 6 : y;
+  ctx.beginPath();
+  ext(px, top);
+  ext(px + widthMm * k, top);
+  if (multi) for (const s of sections.slice(1)) ext(px + s.x * k, y);
+  ctx.stroke();
+  if (multi) {
+    for (const s of sections) dimension(ctx, px + s.x * k, y, px + (s.x + s.widthMm) * k, y, `${s.name}: ${s.widthMm}`);
+  }
+  dimension(ctx, px, top, px + widthMm * k, top, `${widthMm}`);
 }
 
 /** Legend table beside the panel drawing. */
@@ -511,7 +542,7 @@ export function renderPanelPage(p: PanelPageInput, footer: FooterInfo): { dataUr
   const legendX = REPORT_W - MARGIN - 4 - LEGEND_W;
   const right = (p.legend.length ? legendX - 8 : REPORT_W - MARGIN - 6) - (p.ys.length ? 16 : 0);
   const bottom = BODY_BOTTOM - (p.xs.length ? 12 : 0);
-  const dimRoom = 10; // width dimension above the panel
+  const dimRoom = (p.sections?.length ?? 0) > 1 ? 16 : 10; // width dimension(s) above the panel
   const availW = right - left;
   const availH = bottom - top - dimRoom;
   const n = drawingScale(p.crop.w, p.crop.h, availW, availH);
@@ -532,12 +563,7 @@ export function renderPanelPage(p: PanelPageInput, footer: FooterInfo): { dataUr
   ctx.strokeStyle = '#000';
   ctx.fillStyle = '#000';
   const dy = Math.min(oy, py) - 5;
-  ctx.lineWidth = 0.15;
-  ctx.beginPath();
-  ctx.moveTo(px, py - 1); ctx.lineTo(px, dy - 1.5);
-  ctx.moveTo(px + pw, py - 1); ctx.lineTo(px + pw, dy - 1.5);
-  ctx.stroke();
-  dimension(ctx, px, dy, px + pw, dy, `${p.widthMm}`);
+  widthDims(ctx, px, py, k, p.widthMm, dy, p.sections);
   const dx = Math.min(ox, px) - 6;
   ctx.lineWidth = 0.15;
   ctx.beginPath();
@@ -665,6 +691,7 @@ export interface CutoutPageInput {
   rows: string[][];
   xs: number[];
   ys: number[];
+  sections?: SectionDim[];
 }
 
 /**
@@ -679,7 +706,7 @@ export function renderCutoutPage(p: CutoutPageInput, footer: FooterInfo): { data
   const left = MARGIN + 18;
   const right = tableX - 8 - (p.ys.length ? 16 : 0);
   const bottom = BODY_BOTTOM - (p.xs.length ? 12 : 0);
-  const dimRoom = 10;
+  const dimRoom = (p.sections?.length ?? 0) > 1 ? 16 : 10;
   const availW = right - left;
   const availH = bottom - top - dimRoom;
   const n = drawingScale(p.widthMm, p.heightMm, availW, availH);
@@ -694,6 +721,15 @@ export function renderCutoutPage(p: CutoutPageInput, footer: FooterInfo): { data
   ctx.fillStyle = '#000';
   ctx.lineWidth = 0.5;
   ctx.strokeRect(px, py, pw, ph);
+  // multi-section cabinet: one door per section
+  if ((p.sections?.length ?? 0) > 1) {
+    ctx.beginPath();
+    for (const sec of p.sections!.slice(1)) {
+      ctx.moveTo(px + sec.x * k, py);
+      ctx.lineTo(px + sec.x * k, py + ph);
+    }
+    ctx.stroke();
+  }
   // origin mark at the top-left corner
   font(ctx, 2.6);
   text(ctx, '0,0', px + 1, py + 2.5, 0);
@@ -739,12 +775,7 @@ export function renderCutoutPage(p: CutoutPageInput, footer: FooterInfo): { data
   // overall size
   ctx.fillStyle = '#000';
   const dy = py - 5;
-  ctx.lineWidth = 0.15;
-  ctx.beginPath();
-  ctx.moveTo(px, py - 1); ctx.lineTo(px, dy - 1.5);
-  ctx.moveTo(px + pw, py - 1); ctx.lineTo(px + pw, dy - 1.5);
-  ctx.stroke();
-  dimension(ctx, px, dy, px + pw, dy, `${p.widthMm}`);
+  widthDims(ctx, px, py, k, p.widthMm, dy, p.sections);
   const dx = px - 6;
   ctx.lineWidth = 0.15;
   ctx.beginPath();

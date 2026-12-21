@@ -244,6 +244,19 @@ export interface PanelSheet {
   ofPanel?: string;
   /** Dimension lines the user placed with the measure tool (mm, panel coordinates). */
   dims?: PanelDim[];
+  /**
+   * Multi-section cabinet (tủ ghép nhiều khoang): sections side by side from the left, their
+   * widths adding up to widthMm. Absent = one cabinet. A door sheet mirrors its panel's.
+   */
+  sections?: PanelSection[];
+}
+
+/** One section of a multi-section cabinet: its own enclosure and door, all of one height. */
+export interface PanelSection {
+  id: string;
+  /** Location name, e.g. "+A1". */
+  name: string;
+  widthMm: number;
 }
 
 /**

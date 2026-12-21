@@ -7,6 +7,7 @@ import { DEVICE_BY_TYPE, deviceBox, deviceSize } from '../data/deviceLibrary';
 import { getPinAbsolute, getPinLabel, rotatePoint, routeWire } from '../geometry';
 import { frameGeom, PX_PER_MM } from '../paper';
 import { doorHoles, holeBox } from '../cutout';
+import { panelSections } from '../panelSections';
 
 /**
  * DXF engine (pure TypeScript): AutoCAD colour index, DXF → CadDocument reader (layers,
@@ -1057,6 +1058,24 @@ function graphicEntities(d: DeviceInstance, w: number, h: number, g: PartGraphic
 }
 
 /**
+ * Multi-section cabinet: walls between the sections, their names above and one width dimension
+ * each (the overall one then goes further up). Returns the overall dimension's offset.
+ */
+function sectionEntities(panel: PanelSheet, layer: string): { ents: CadEntity[]; offset: number } {
+  const secs = panelSections(panel);
+  if (!secs.length) return { ents: [], offset: 30 };
+  const H = panel.heightMm;
+  const ents: CadEntity[] = [];
+  for (const sec of secs) {
+    if (sec.x > 0) ents.push({ id: uuid(), type: 'line', layer, x1: sec.x, y1: 0, x2: sec.x, y2: H });
+    const w = textWidth(sec.name, 8);
+    ents.push({ id: uuid(), type: 'text', layer: 'TEXT', x: sec.x + sec.widthMm / 2 - w / 2, y: H + 8, text: sec.name, height: 8 });
+    ents.push({ id: uuid(), type: 'dimension', layer: 'DIMENSION', x1: sec.x, y1: H, x2: sec.x + sec.widthMm, y2: H, offset: 30 });
+  }
+  return { ents, offset: 60 };
+}
+
+/**
  * Panel layout as a CAD drawing (Y up, origin at the plate's bottom-left). `graphicOf`: the
  * real front of a device's part, drawn in place of its box.
  */
@@ -1082,7 +1101,9 @@ export function panelSheetToCadDocument(panel: PanelSheet, graphicOf?: (d: Devic
       ents.push({ id: uuid(), type: 'text', layer: 'TEXT', x: (b.x1 + b.x2) / 2 - w / 2, y: ty, text: d.tag.trim(), height: h });
     }
   }
-  ents.push({ id: uuid(), type: 'dimension', layer: 'DIMENSION', x1: 0, y1: H, x2: panel.widthMm, y2: H, offset: 30 });
+  const secs = sectionEntities(panel, 'PLATE');
+  ents.push(...secs.ents);
+  ents.push({ id: uuid(), type: 'dimension', layer: 'DIMENSION', x1: 0, y1: H, x2: panel.widthMm, y2: H, offset: secs.offset });
   ents.push({ id: uuid(), type: 'dimension', layer: 'DIMENSION', x1: panel.widthMm, y1: H, x2: panel.widthMm, y2: 0, offset: 30 });
   const layers: CadLayer[] = [
     { name: 'PLATE', color: '#c0c0c0', visible: true, locked: false, lineType: 'CONTINUOUS' },
@@ -1117,7 +1138,9 @@ export function doorCutoutToCadDocument(door: PanelSheet): CadDocument {
     const label = h.tag ? `${h.no} ${h.tag}` : String(h.no);
     ents.push({ id: uuid(), type: 'text', layer: 'TEXT', x: cx + hw, y: cy + hh - 1, text: label, height: 3 });
   }
-  ents.push({ id: uuid(), type: 'dimension', layer: 'DIMENSION', x1: 0, y1: H, x2: door.widthMm, y2: H, offset: 30 });
+  const secs = sectionEntities(door, 'DOOR');
+  ents.push(...secs.ents);
+  ents.push({ id: uuid(), type: 'dimension', layer: 'DIMENSION', x1: 0, y1: H, x2: door.widthMm, y2: H, offset: secs.offset });
   ents.push({ id: uuid(), type: 'dimension', layer: 'DIMENSION', x1: door.widthMm, y1: H, x2: door.widthMm, y2: 0, offset: 30 });
   const layers: CadLayer[] = [
     { name: 'DOOR', color: '#ffffff', visible: true, locked: false, lineType: 'CONTINUOUS' },

@@ -180,7 +180,7 @@ export function PageTree() {
               <div
                 key={p.id}
                 className={`tree-node tree-page${p.door ? ' tree-door' : ''}${active ? ' active' : ''}`}
-                title={`${p.name}: ${p.widthMm} × ${p.heightMm} mm. Bấm đúp để đổi tên.`}
+                title={`${p.name}: ${p.widthMm} × ${p.heightMm} mm${(p.sections?.length ?? 0) > 1 ? ` (${p.sections!.map((x) => `${x.name} ${x.widthMm}`).join(' + ')})` : ''}. Bấm đúp để đổi tên.`}
                 onClick={() => {
                   if (activeTab !== 'panel') setActiveTab('panel');
                   setActivePanel(p.id);

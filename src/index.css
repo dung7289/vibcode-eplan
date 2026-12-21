@@ -2053,3 +2053,9 @@ body.resizing-y * {
   cursor: row-resize !important;
   user-select: none !important;
 }
+
+/* Multi-section cabinet: one row per section (name, width, remove) */
+.section-row { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+.section-row .section-name { width: 64px; flex: none; }
+.section-row input[type='number'] { flex: 1; min-width: 0; }
+.section-row .section-unit { color: var(--muted, #6b7280); font-size: 12px; }

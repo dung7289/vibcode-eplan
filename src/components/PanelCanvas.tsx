@@ -12,6 +12,7 @@ import { registerStage } from '../canvasRefs';
 import type { DeviceInstance, PanelDim, PanelSheet, PartGraphic } from '../types';
 import { dimGeometry, dimText, placeDim, resolveDim, snapPoint, snapPoints, type Pt, type SnapPt } from '../panelDims';
 import { isStaged, schematicTags } from '../layoutSync';
+import { panelSections } from '../panelSections';
 import { doorCutoutToCadDocument, downloadText, exportCadDocumentToDxf, safeFileName } from '../utils/dxfEngine';
 import { findPart, useGlobalParts } from '../partLibrary';
 import { arrangeOnDin, arrangeOnDoor, layoutDimensions, restack, type StackMove } from '../panelArrange';
@@ -388,6 +389,7 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
     setView({ scale: newScale, x: pointer.x - mousePointTo.x * newScale, y: pointer.y - mousePointTo.y * newScale });
   }
 
+  const sections = panelSections(panel);
   const gridLines = [];
   for (let x = 0; x <= panel.widthMm; x += GRID_MM) {
     gridLines.push(<Line key={`v${x}`} points={[x * PX_PER_MM, 0, x * PX_PER_MM, panel.heightMm * PX_PER_MM]} stroke="#eef0f3" strokeWidth={1} />);
@@ -676,13 +678,38 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
         <Layer listening={false}>
           <Rect x={0} y={0} width={panel.widthMm * PX_PER_MM} height={panel.heightMm * PX_PER_MM} fill="#ffffff" stroke="#999" strokeWidth={2} />
           <Group name="grid-layer">{gridLines}</Group>
+          {sections.length > 0 && (
+            <Group>
+              {/* walls between the sections (each one its own enclosure) and their names */}
+              {sections.slice(1).map((sec) => (
+                <Rect key={sec.id} x={sec.x - 3} y={0} width={6} height={panel.heightMm} fill="#e5e7eb" stroke="#6b7280" strokeWidth={1.5} />
+              ))}
+              {sections.map((sec) => (
+                <Text
+                  key={`n${sec.id}`}
+                  x={sec.x}
+                  y={-24}
+                  width={sec.widthMm}
+                  align="center"
+                  text={`${sec.name} (${sec.widthMm})`}
+                  fontSize={16}
+                  fontStyle="bold"
+                  fill="#374151"
+                />
+              ))}
+            </Group>
+          )}
           {panel.door && (
             <Group>
-              {/* hinges on the left, handle on the right: printed with the door */}
-              {[0.15, 0.85].map((f) => (
-                <Rect key={f} x={-6} y={panel.heightMm * f - 30} width={8} height={60} fill="#d1d5db" stroke="#6b7280" strokeWidth={1} />
+              {/* each section has its own door: hinges on the left, handle on the right, printed with it */}
+              {(sections.length ? sections : [{ id: 'one', x: 0, widthMm: panel.widthMm }]).map((sec) => (
+                <Group key={sec.id}>
+                  {[0.15, 0.85].map((f) => (
+                    <Rect key={f} x={sec.x - 6 + (sec.x ? 6 : 0)} y={panel.heightMm * f - 30} width={8} height={60} fill="#d1d5db" stroke="#6b7280" strokeWidth={1} />
+                  ))}
+                  <Rect x={sec.x + sec.widthMm - 40} y={panel.heightMm / 2 - 60} width={18} height={120} cornerRadius={6} fill="#e5e7eb" stroke="#6b7280" strokeWidth={1} />
+                </Group>
               ))}
-              <Rect x={panel.widthMm - 40} y={panel.heightMm / 2 - 60} width={18} height={120} cornerRadius={6} fill="#e5e7eb" stroke="#6b7280" strokeWidth={1} />
               <Text x={8} y={8} text="MẶT CỬA (nhìn từ ngoài)" fontSize={14} fill="#9ca3af" />
             </Group>
           )}

@@ -6,6 +6,7 @@ import { deviceMount } from '../panelArrange';
 import { cutoutText, defaultCutout, parseCutout } from '../cutout';
 import { useGlobalParts } from '../partLibrary';
 import { PartDxfDialog, graphicLabel } from './PartDxfDialog';
+import { PanelSizeFields } from './PanelSizeFields';
 
 /** Bodies drawn as they are (no maker's drawing): ducts, rails, lines, texts. */
 const NO_GRAPHIC = new Set(['duct', 'rail', 'line', 'text']);
@@ -39,7 +40,6 @@ export function DevicePropertiesPanel({ panelId }: { panelId: string }) {
   const updateDevice = useStore((s) => s.updateDevice);
   const assignPart = useStore((s) => s.assignPart);
   const removeDevices = useStore((s) => s.removeDevices);
-  const resizePanel = useStore((s) => s.resizePanel);
   const copySelection = useStore((s) => s.copySelection);
   const duplicateSelection = useStore((s) => s.duplicateSelection);
   const setOnDoor = useStore((s) => s.setOnDoor);
@@ -80,22 +80,7 @@ export function DevicePropertiesPanel({ panelId }: { panelId: string }) {
     return (
       <div className="properties">
         <h3>Kích thước tủ</h3>
-        <div className="field">
-          <label>Rộng (mm)</label>
-          <input
-            type="number"
-            value={panel.widthMm}
-            onChange={(e) => resizePanel(panelId, Number(e.target.value) || panel.widthMm, panel.heightMm)}
-          />
-        </div>
-        <div className="field">
-          <label>Cao (mm)</label>
-          <input
-            type="number"
-            value={panel.heightMm}
-            onChange={(e) => resizePanel(panelId, panel.widthMm, Number(e.target.value) || panel.heightMm)}
-          />
-        </div>
+        <PanelSizeFields panel={panel} />
         <p className="palette-hint">
           Chọn một thiết bị trên mặt tủ để sửa mã hiệu, thông số và kích thước. Kéo vùng trống để quét chọn nhiều thiết bị.
         </p>

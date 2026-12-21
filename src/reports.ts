@@ -6,6 +6,7 @@ import { frameColumnAt } from './paper';
 import { connectionRows, isConnectionSymbol, netPotentials, wireNets } from './connections';
 import { buildCrossRefs, contactKind } from './crossRef';
 import { terminalDevice } from './blackBox';
+import { deviceSectionOf } from './panelSections';
 import { plcAddressRows } from './plcList';
 import { isStaged, schematicParts } from './layoutSync';
 import type { PanelSheet, Project, SchematicSheet, SymbolInstance, Wire, WireEndpoint } from './types';
@@ -557,10 +558,12 @@ export function panelLegend(project: Project, panel: PanelSheet): string[][] {
     const part = findPart(project, d.part);
     const name = d.name?.trim() || part?.description || def.label;
     const code = part?.orderNr || d.spec.trim();
-    const key = d.tag ? `t:${d.tag}:${d.id}` : `n:${name}:${code}`;
+    // multi-section cabinet: the section's name before the tag (+A1-1Q1), counted per section
+    const where = deviceSectionOf(panel, d)?.name.trim() ?? '';
+    const key = d.tag ? `t:${d.tag}:${d.id}` : `n:${where}:${name}:${code}`;
     const row = parts.get(key);
     if (row) row[3] = String(Number(row[3]) + 1);
-    else parts.set(key, [d.tag, name, code, '1']);
+    else parts.set(key, [d.tag ? `${where}${d.tag}` : where, name, code, '1']);
   }
   const rows = [...parts.values()].sort((a, b) => (!a[0] ? 1 : !b[0] ? -1 : 0) || natural(a[0], b[0]) || natural(a[1], b[1]));
   for (const r of racks.values()) rows.push(['', r.name, `tổng dài ${Math.round(r.length)} mm`, String(r.count)]);

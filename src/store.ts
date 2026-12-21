@@ -7,6 +7,7 @@ import type {
   DimRef,
   LibraryPart,
   NumberingSettings,
+  PanelSection,
   PanelSheet,
   PaperSetting,
   PartGraphic,
@@ -28,6 +29,7 @@ import type { CircuitMacro } from './macros';
 import { accessorySettings } from './accessories';
 import { isStaged, moveToMount, syncLayout } from './layoutSync';
 import { deviceMount, mountOf } from './panelArrange';
+import { applySections } from './panelSections';
 import { nextStarts, plcAddress, type PlcStarts } from './plcAddress';
 import { findPart, partDeviceType, partLetter, partSymbols, withProjectPart } from './partLibrary';
 import {
@@ -157,6 +159,8 @@ interface Store {
   /** Create again the layout part of a diagram tag that was deleted. */
   restoreLayoutTag: (tag: string) => void;
   resizePanel: (panelId: string, widthMm: number, heightMm: number) => void;
+  /** Multi-section cabinet: new sections (and so width) of a panel and its door, devices follow. */
+  setPanelSections: (panelId: string, sections: PanelSection[]) => void;
 
   /** Replace the project parts library. */
   setPartLibrary: (parts: LibraryPart[]) => void;
@@ -499,6 +503,7 @@ export const useStore = create<Store>((set) => ({
         ...newPanelSheet(`${host.name} - Mặt cửa`),
         widthMm: host.widthMm,
         heightMm: host.heightMm,
+        sections: host.sections,
         door: true,
         ofPanel: host.id,
         devices: host.devices.filter(waits),
@@ -1021,6 +1026,18 @@ export const useStore = create<Store>((set) => ({
     }),
 
   resizePanel: (panelId, widthMm, heightMm) => set((s) => changePanel(s, panelId, (p) => ({ ...p, widthMm, heightMm }))),
+  setPanelSections: (panelId, sections) =>
+    set((s) => {
+      const panels = s.project.panelSheets;
+      const sheet = panels.find((p) => p.id === panelId);
+      if (!sheet) return {};
+      const plateId = sheet.door ? sheet.ofPanel : sheet.id;
+      // the panel and its door are one cabinet: both get the sections
+      const ofCabinet = (p: PanelSheet) => p.id === plateId || (p.door && p.ofPanel === plateId) || p.id === sheet.id;
+      return {
+        project: { ...s.project, panelSheets: panels.map((p) => (ofCabinet(p) ? applySections(p, sections) : p)) },
+      };
+    }),
 
   copySelection: () =>
     set((s) => {
