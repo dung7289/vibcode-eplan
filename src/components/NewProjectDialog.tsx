@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { newProject } from '../persistence/projectSync';
-import { BUILTIN_TEMPLATES, LOGO_FIELD, NEW_PROJECT_TEMPLATE_ID, TB_W, loadLibrary, pageValues } from '../titleBlock';
+import { AUTO_FIELDS, BUILTIN_TEMPLATES, LOGO_FIELD, NEW_PROJECT_TEMPLATE_ID, TB_W, fieldLabel, loadLibrary, pageValues, templateFields } from '../titleBlock';
 import type { TitleBlockTemplate } from '../types';
 import { LogoField, TitleBlockPreview } from './TitleBlockDialog';
 import { PROJECT_TEMPLATES, applyProjectTemplate } from '../projectTemplates';
@@ -12,7 +12,7 @@ import { PROJECT_TEMPLATES, applyProjectTemplate } from '../projectTemplates';
 const DEFAULTS_KEY = 'vedien.newProjectDefaults';
 
 /** Fields kept for the next new project (same company, same people). */
-const REMEMBERED = ['COMPANY', LOGO_FIELD, 'DRAWING_NO', 'DESIGNER', 'CHECKER', 'APPROVER'];
+const REMEMBERED = ['COMPANY', LOGO_FIELD, 'DRAWING_NO', 'DESIGNER', 'CHECKER', 'APPROVER', 'DEPARTMENT', 'MANAGER'];
 
 interface Remembered {
   info: Record<string, string>;
@@ -66,6 +66,10 @@ export function NewProjectDialog({ onClose, onDone }: { onClose: () => void; onD
   const tpl = templates.find((t) => t.id === templateId) ?? templates[0];
   const today = useMemo(() => new Date().toLocaleDateString('vi-VN'), []);
   const values = pageValues(info, name, 'Trang 1', 0, 1, today);
+  // Fields only the chosen template uses (vd Hạng mục, Trưởng phòng).
+  const extraFields = templateFields(tpl).filter(
+    (k) => !(k in AUTO_FIELDS) && k !== LOGO_FIELD && !TEXT_FIELDS.some((f) => f.key === k),
+  );
 
   const set = (k: string, v: string | undefined) => {
     const { [k]: _old, ...rest } = info;
@@ -102,6 +106,12 @@ export function NewProjectDialog({ onClose, onDone }: { onClose: () => void; onD
             <label key={f.key}>
               {f.label}
               <input value={info[f.key] ?? ''} placeholder={f.placeholder} onChange={(e) => set(f.key, e.target.value)} />
+            </label>
+          ))}
+          {extraFields.map((k) => (
+            <label key={k}>
+              {fieldLabel(k)}
+              <input value={info[k] ?? ''} onChange={(e) => set(k, e.target.value)} />
             </label>
           ))}
           <LogoField value={info[LOGO_FIELD]} onChange={(v) => set(LOGO_FIELD, v)} />

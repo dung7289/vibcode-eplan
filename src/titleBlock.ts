@@ -38,8 +38,19 @@ export const INFO_FIELDS: Record<string, string> = {
 export const LOGO_FIELD = 'LOGO';
 INFO_FIELDS[LOGO_FIELD] = 'Logo công ty';
 
+/** Labels of fields only some templates use (they show only when the template uses them). */
+const TEMPLATE_FIELDS: Record<string, string> = {
+  DEPARTMENT: 'Phòng / đơn vị lập bản vẽ',
+  ITEM: 'Hạng mục',
+  SCALE: 'Tỷ lệ',
+  MANAGER: 'Trưởng phòng',
+  MANAGER_DATE: 'Ngày trưởng phòng ký',
+  PLANT: 'Nhà máy',
+  FINISHED: 'Hoàn thành (trống = tháng hiện tại)',
+};
+
 export function fieldLabel(key: string): string {
-  return INFO_FIELDS[key] ?? AUTO_FIELDS[key] ?? key;
+  return INFO_FIELDS[key] ?? AUTO_FIELDS[key] ?? TEMPLATE_FIELDS[key] ?? key;
 }
 
 const FIELD_RE = /\{([A-Z0-9_]+)\}/g;
@@ -81,7 +92,14 @@ export function pageValues(
     PAGES: String(sheetCount),
     SHEET_NO: prefix ? `${prefix}/${sheetIndex + 1}` : String(sheetIndex + 1),
     DATE: info.DATE?.trim() ? info.DATE : today,
+    FINISHED: info.FINISHED?.trim() ? info.FINISHED : monthText(today),
   };
+}
+
+/** "21/12/2026" → "THÁNG 12 NĂM 2026" (the date as given if it is not d/m/y). */
+export function monthText(date: string): string {
+  const m = /^\s*\d{1,2}\/(\d{1,2})\/(\d{4})\s*$/.exec(date);
+  return m ? `THÁNG ${Number(m[1])} NĂM ${m[2]}` : date;
 }
 
 export function fillText(text: string, values: TitleValues): string {
@@ -107,8 +125,8 @@ const cell = (x: number, y: number, w: number, h: number, caption: string, text:
   x, y, w, h, caption: caption || undefined, text, size, bold: true, align: 'center', ...extra,
 });
 
-function make(id: string, name: string, cells: C[]): TitleBlockTemplate {
-  return { id, name, cells: cells.map((c, i) => ({ ...c, id: `${id}-${i}` })) };
+function make(id: string, name: string, cells: C[], corner?: boolean): TitleBlockTemplate {
+  return { id, name, cells: cells.map((c, i) => ({ ...c, id: `${id}-${i}` })), ...(corner ? { corner } : {}) };
 }
 
 const R = 7.5; // row height of the 4-row template
@@ -116,6 +134,50 @@ const plain = { bold: false, align: 'left' as const };
 const label = { bold: true, italic: true, underline: true, align: 'left' as const, border: false };
 
 export const BUILTIN_TEMPLATES: TitleBlockTemplate[] = [
+  // Công ty CP Nước sạch Bắc Ninh, the company's own corner block (bottom right):
+  // company / item + plant / drawing no., then the three signing units / finished.
+  make('builtin-nsbn-corner', 'Nước sạch Bắc Ninh (góc phải)', [
+    cell(223, 0, 55, 12, '', 'CÔNG TY CỔ PHẦN\nNƯỚC SẠCH BẮC NINH', 2.2, { bold: false }),
+    cell(278, 0, 95, 12, '', '', 2.2),
+    cell(278, 0.5, 95, 5.5, '', 'HẠNG MỤC: {ITEM}', 2.2, { ...plain, border: false }),
+    cell(278, 6, 95, 5.5, '', 'NHÀ MÁY: {PLANT}', 2.2, { ...plain, border: false }),
+    cell(373, 0, 37, 12, '', '', 2.2),
+    cell(373, 0, 37, 4, '', 'BẢN VẼ SỐ', 1.6, { ...plain, border: false }),
+    cell(373, 4, 37, 8, '', '{SHEET_NO}', 3, { bold: false, border: false }),
+    ...([[223, 55, 'LÃNH ĐẠO'], [278, 44, 'PHÒNG KHKT'], [322, 51, 'XƯỞNG CƠ ĐIỆN']] as const).flatMap(([x, w, t]) => [
+      cell(x, 12, w, 18, '', '', 2.2),
+      cell(x, 12, w, 6, '', t, 2.2, { bold: false, border: false }),
+    ]),
+    cell(373, 12, 37, 18, '', '', 2.2),
+    cell(373, 12, 37, 4, '', 'HOÀN THÀNH', 1.6, { ...plain, border: false }),
+    cell(373, 16, 37, 8, '', '{FINISHED}', 2, { bold: false, border: false }),
+  ], true),
+  // Công ty CP Nước sạch Bắc Ninh, internal drawings (no contractor boxes): company,
+  // four signers, works / item / drawing, then number, revision, date, scale, sheets.
+  make('builtin-nsbn', 'Nước sạch Bắc Ninh (nội bộ)', [
+    cell(0, 0, 24, 30, '', 'NSBN', 3.4, { image: '{LOGO}' }),
+    cell(24, 0, 66, 30, '', '', 2.4),
+    cell(24, 0, 66, 13, '', 'CÔNG TY CỔ PHẦN\nNƯỚC SẠCH BẮC NINH', 2.8, { border: false }),
+    cell(24, 13, 66, 9, '', '{DEPARTMENT}', 2.4, { border: false }),
+    cell(24, 22, 66, 8, '', 'Bản vẽ lưu hành nội bộ', 2, { bold: false, italic: true, border: false }),
+    ...[['Duyệt', '{APPROVER}', '{APPROVE_DATE}'],
+      ['Trưởng phòng', '{MANAGER}', '{MANAGER_DATE}'],
+      ['Kiểm tra', '{CHECKER}', '{CHECK_DATE}'],
+      ['Thiết kế', '{DESIGNER}', '{DATE}']].flatMap(([role, name, date], r) => [
+      cell(90, r * R, 26, R, '', role, 2.2, { align: 'left' }),
+      cell(116, r * R, 44, R, '', name, 2.2, { bold: false }),
+      cell(160, r * R, 26, R, '', '', 2.2),
+      cell(186, r * R, 24, R, '', date, 2, { bold: false }),
+    ]),
+    cell(210, 0, 130, 10, 'Công trình', '{PROJECT}', 2.8),
+    cell(210, 10, 130, 10, 'Hạng mục', '{ITEM}', 2.6, { bold: false }),
+    cell(210, 20, 130, 10, 'Tên bản vẽ', '{SHEET}', 3),
+    cell(340, 0, 45, 10, 'Ký hiệu bản vẽ', '{SHEET_NO}', 2.6),
+    cell(385, 0, 25, 10, 'Lần sửa', '{REVISION}', 2.6),
+    cell(340, 10, 45, 10, 'Ngày', '{DATE}', 2.4, { bold: false }),
+    cell(385, 10, 25, 10, 'Tỷ lệ', '{SCALE}', 2.4, { bold: false }),
+    cell(340, 20, 70, 10, 'Tờ số', '{PAGE} / {PAGES}', 3.4),
+  ]),
   make('builtin-company-4rows', 'Công ty: logo + khách hàng + chữ ký (4 hàng)', [
     // Signatures: task / name / date / signature.
     ...[['Nhiệm vụ', 'Họ và tên', 'Ngày', 'Chữ ký'],
@@ -214,7 +276,7 @@ export function newCellId(): string {
 
 /** Copy of a template under a new id (cells get new ids too). */
 export function cloneTemplate(tpl: TitleBlockTemplate, name: string): TitleBlockTemplate {
-  return { id: uuid(), name, cells: tpl.cells.map((c) => ({ ...c, id: uuid() })) };
+  return { id: uuid(), name, cells: tpl.cells.map((c) => ({ ...c, id: uuid() })), ...(tpl.corner ? { corner: true } : {}) };
 }
 
 export function isBuiltin(id: string): boolean {

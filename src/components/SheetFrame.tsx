@@ -112,7 +112,7 @@ export function SheetFrame({ geom, template, values }: Props) {
       <Rect x={left} y={top} width={right - left} height={bottom - top} stroke={INK} strokeWidth={2} />
       <Line points={[left, top + STRIP, right, top + STRIP]} stroke={INK} strokeWidth={1} />
       <Line points={[left, drawBottom - STRIP, right, drawBottom - STRIP]} stroke={INK} strokeWidth={1} />
-      <Line points={[left, drawBottom, right, drawBottom]} stroke={INK} strokeWidth={2} />
+      {!template.corner && <Line points={[left, drawBottom, right, drawBottom]} stroke={INK} strokeWidth={2} />}
       {columns}
       {template.cells.map((c) => (
         <TitleCell key={c.id} cell={c} values={values} ox={left} oy={drawBottom} scale={geom.tb} />

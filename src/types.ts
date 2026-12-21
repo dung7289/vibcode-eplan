@@ -466,6 +466,8 @@ export interface TitleBlockTemplate {
   name: string;
   /** Boxes inside the title block area: 410 × 30 mm along the bottom of the A3 frame. */
   cells: TitleBlockCell[];
+  /** No line across the whole page above the title block: the boxes sit in a corner. */
+  corner?: boolean;
 }
 
 export type ActiveTab = 'wiring' | 'panel';
