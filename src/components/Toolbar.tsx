@@ -12,7 +12,26 @@ import { SearchDialog } from './SearchDialog';
 import { HelpDialog } from './HelpDialog';
 import { findPart } from '../partLibrary';
 import { useCadUi } from '../cadUi';
+import { MCP_PORT, useMcpBridge } from '../bridge/mcpBridge';
 import { downloadText, exportCadDocumentToDxf, exportSchematicPageToDxf, panelSheetToCadDocument, safeFileName } from '../utils/dxfEngine';
+
+/** Turns the live bridge to Claude (MCP server mcp/server.mjs) on/off, with its state. */
+function ClaudeBridgeButton() {
+  const enabled = useMcpBridge((b) => b.enabled);
+  const status = useMcpBridge((b) => b.status);
+  const count = useMcpBridge((b) => b.count);
+  const setEnabled = useMcpBridge((b) => b.setEnabled);
+  const text = !enabled ? 'Tắt' : status === 'connected' ? `Đã kết nối (${count} lệnh)` : 'Đang chờ MCP server…';
+  return (
+    <button
+      className={`mcp-btn mcp-${enabled ? status : 'off'}`}
+      title={`Kết nối Claude (MCP): cho Claude vẽ trực tiếp vào dự án đang mở qua ws://127.0.0.1:${MCP_PORT}. Trạng thái: ${text}. Bấm để ${enabled ? 'tắt' : 'bật'}.`}
+      onClick={() => setEnabled(!enabled)}
+    >
+      <span className="mcp-dot" /> Claude
+    </button>
+  );
+}
 
 /** Current page of the main mode (diagram page or panel layout) as a DXF file. */
 function exportCurrentDxf() {
@@ -210,6 +229,7 @@ export function Toolbar() {
       >
         Xuất Excel
       </button>
+      <ClaudeBridgeButton />
       <button className="help-btn" title="Phím tắt và hướng dẫn nhanh (F1)" onClick={() => setShowHelp(true)}>
         ❓ Trợ giúp
       </button>

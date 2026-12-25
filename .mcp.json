@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "eplan-lite": {
+      "command": "node",
+      "args": ["mcp/server.mjs"]
+    }
+  }
+}

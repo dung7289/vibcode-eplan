@@ -56,6 +56,16 @@ npm test         # kiểm thử tự động: đánh số, tham chiếu chéo, t
 - `F1` hoặc nút **❓ Trợ giúp** mở bảng phím tắt và hướng dẫn nhanh.
 - Tự động lưu, hoàn tác 100 bước, và nhắc sao lưu.
 
+## Cho Claude vẽ trực tiếp (MCP)
+
+Claude Code có thể điều khiển app đang mở trong trình duyệt: thêm trang, đặt thiết bị, nối dây, sửa mã, đặt layout tủ, kiểm tra lỗi. Mọi thao tác hiện ngay trên bản vẽ và hoàn tác được bằng Ctrl+Z.
+
+1. Mở thư mục dự án này trong Claude Code. File `.mcp.json` khai báo server `eplan-lite` (`node mcp/server.mjs`); lần đầu Claude Code hỏi cho phép dùng server này.
+2. Chạy app (`npm run dev`), bấm nút **Claude** trên thanh công cụ. Chấm xanh: đã kết nối; chấm vàng nhấp nháy: đang chờ server (server chạy khi Claude Code mở phiên).
+3. Nhờ Claude vẽ, ví dụ: "trang mới: mạch khởi động trực tiếp động cơ 3 pha, có nút start/stop và đèn báo".
+
+Server chỉ nghe ở `ws://127.0.0.1:7357` (máy này), chỉ nhận trang chạy ở localhost. Đổi cổng bằng biến môi trường `EPLAN_MCP_PORT` (phải sửa cả `MCP_PORT` trong `src/bridge/mcpBridge.ts`).
+
 ## Lưu trữ và sao lưu
 
 - Dự án được **tự động lưu trong trình duyệt** sau mỗi thay đổi.

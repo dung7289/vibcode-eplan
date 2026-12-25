@@ -2083,3 +2083,11 @@ body.resizing-y * {
 .section-row .section-name { width: 64px; flex: none; }
 .section-row input[type='number'] { flex: 1; min-width: 0; }
 .section-row .section-unit { color: var(--muted, #6b7280); font-size: 12px; }
+
+/* Claude (MCP) live bridge button */
+.mcp-btn { display: inline-flex; align-items: center; gap: 6px; }
+.mcp-dot { width: 8px; height: 8px; border-radius: 50%; background: #9aa0a6; display: inline-block; }
+.mcp-connecting .mcp-dot { background: #f0a500; animation: mcp-blink 1.2s infinite; }
+.mcp-connected .mcp-dot { background: #2e9d48; }
+.mcp-connected { border-color: #2e9d48; }
+@keyframes mcp-blink { 50% { opacity: 0.3; } }
