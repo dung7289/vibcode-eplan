@@ -8,6 +8,7 @@ import { getPinAbsolute, getPinLabel, rotatePoint, routeWire } from '../geometry
 import { frameGeom, PX_PER_MM } from '../paper';
 import { doorHoles, holeBox } from '../cutout';
 import { panelSections } from '../panelSections';
+import { textLines } from '../text';
 
 /**
  * DXF engine (pure TypeScript): AutoCAD colour index, DXF → CadDocument reader (layers,
@@ -934,13 +935,13 @@ export function schematicPageToCadEntities(sheet: SchematicSheet, opt: Schematic
       const maxY = Math.max(...corners.map((p) => p.y));
       const xPx = (minX - ox) * PX_PER_MM - 6;
       const yPx = fg.h - (maxY - oy) * PX_PER_MM + 14;
-      const lines = [sym.tag, def.specInside ? '' : sym.spec].filter((t) => t && t.trim());
+      const lines = [sym.tag, ...(def.specInside ? [] : textLines(sym.spec))].filter((t) => t && t.trim());
       lines.forEach((t, k) => addText(L('TEXT'), xPx, yPx + k * 16, t, 13, { align: 'right' }));
       if (def.specInside && sym.spec) {
         const si = def.specInside;
         const p = A(si.x + (si.align === 'center' ? si.width / 2 : 0), si.y + 10);
         const back = { x: (p.x - ox) * PX_PER_MM, y: fg.h - (p.y - oy) * PX_PER_MM };
-        addText(L('TEXT'), back.x, back.y, sym.spec, 12, { align: si.align === 'center' ? 'center' : 'left' });
+        textLines(sym.spec).forEach((t, k) => addText(L('TEXT'), back.x, back.y + k * 12, t, 12, { align: si.align === 'center' ? 'center' : 'left' }));
       }
     } else if (def.potential && sym.tag.trim()) {
       const p = A(def.width / 2, 0);

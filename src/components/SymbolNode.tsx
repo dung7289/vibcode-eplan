@@ -7,6 +7,8 @@ import { SymbolShapeRenderer, UprightText } from './SymbolShapeRenderer';
 import { getPinLabel } from '../geometry';
 import { useStore } from '../store';
 import { linkedCardPoint } from '../plcAddress';
+import { fitText } from './fitText';
+import { textLines } from '../text';
 
 /** Contact: where its coil is ("/2.3", click to go there) and what is wrong with it. */
 export interface ContactRef {
@@ -110,6 +112,8 @@ const SELECTED = '#2563eb';
 const WARN = '#dc2626';
 const LINK = '#1d4ed8';
 const TAG_BLOCK_WIDTH = 120;
+const SPEC_FONT = 10;
+const SPEC_LINE_H = 12;
 /** Contact image: row height, and gap between the bottom of the coil and the first row. */
 const ROW_H = 12;
 const NAME_FONT = 11;
@@ -352,7 +356,8 @@ export function SymbolNode({
   const boxW = sideways ? def.height : def.width;
   const boxH = sideways ? def.width : def.height;
 
-  const showSpecInBlock = !def.specInside && !def.potential && symbol.spec;
+  // May be typed on several lines ("ĐỎ" / "Dừng").
+  const blockSpec = !def.specInside && !def.potential && !hideTag ? textLines(symbol.spec).join('\n') : '';
   // Device point: only its number is written ("1"), as on the real device; the plug (X10) is
   // in its properties. Drawings from before kept it in the number ("X10:1").
   const dir = def.pins[0]?.dir;
@@ -362,11 +367,14 @@ export function SymbolNode({
   const plcNote = def.plcPoint ? (linked?.note ?? symbol.note) : undefined;
   const plcDesc = def.plcPoint ? linked?.funcText : undefined;
   const pointNr = def.devicePoint ? (/^.+:([^:]+)$/.exec(symbol.spec)?.[1] ?? symbol.spec) : symbol.spec;
+  const noteW = fitText(symbol.note ?? '', 200, 9, 'italic').width;
+  const funcW = fitText(symbol.funcText ?? '', 200, 9).width;
   const coilRef = contactRef?.coil;
   // Start / interruption points write name + reference on one line (PotentialLabel).
-  const tagLines =
-    def.potential || hideTag ? [] : [symbol.tag, showSpecInBlock ? symbol.spec : '', coilRef?.ref ?? ''].filter(Boolean);
-  const refY = showSpecInBlock ? 28 : 14;
+  const showBlock = !def.potential && !hideTag && !!(symbol.tag || blockSpec || coilRef);
+  const specH = blockSpec ? 2 + SPEC_LINE_H * fitText(blockSpec, TAG_BLOCK_WIDTH, SPEC_FONT).lines : 0;
+  const refY = 14 + specH;
+  const blockH = refY + (coilRef ? 14 : 0);
   const side = def.tagSide ?? 'left';
   const box = !!def.resizable;
   // A black box carries its name above its top-left corner, as in EPLAN.
@@ -378,15 +386,21 @@ export function SymbolNode({
         ? -TAG_BLOCK_WIDTH / 2
         : -boxW / 2 - TAG_BLOCK_WIDTH - 6;
   const tagY = box
-    ? -boxH / 2 - 14 * tagLines.length - 2
+    ? -boxH / 2 - blockH - 2
     : side === 'right'
       ? -boxH / 2
       : side === 'top'
-        ? -boxH / 2 - 14 * tagLines.length - 2
+        ? -boxH / 2 - blockH - 2
         : side === 'bottom'
           ? boxH / 2 + 2
           : -Math.min(boxH / 2, 22);
   const tagAlign = box || side === 'right' ? 'left' : side === 'top' || side === 'bottom' ? 'center' : 'right';
+  // Each line's box is only as wide as its text: a wider one would cover the next device.
+  const blockLine = (text: string, fontSize: number, fontStyle?: string) => {
+    const { width } = fitText(text, TAG_BLOCK_WIDTH, fontSize, fontStyle);
+    const free = TAG_BLOCK_WIDTH - width;
+    return { x: tagAlign === 'right' ? free : tagAlign === 'center' ? free / 2 : 0, width, align: tagAlign, text, fontSize, fontStyle } as const;
+  };
 
   return (
     <>
@@ -481,8 +495,8 @@ export function SymbolNode({
           <UprightText
             turn={symbol.rotation}
             x={cx + 8}
-            y={dir === 'D' ? -8 : 25 + 200}
-            width={200}
+            y={dir === 'D' ? -8 : 25 + noteW}
+            width={noteW}
             align={dir === 'D' ? 'left' : 'right'}
             rotation={-90}
             text={symbol.note}
@@ -498,8 +512,8 @@ export function SymbolNode({
             turn={symbol.rotation}
             x={cx - 4.5}
             // Top edge: the text ends at the point; bottom edge: it starts at the point.
-            y={def.pins[0]?.dir === 'D' ? cy - 3 : cy + 3 + 200}
-            width={200}
+            y={def.pins[0]?.dir === 'D' ? cy - 3 : cy + 3 + funcW}
+            width={funcW}
             align={def.pins[0]?.dir === 'D' ? 'left' : 'right'}
             rotation={-90}
             text={symbol.funcText}
@@ -512,7 +526,7 @@ export function SymbolNode({
           // A linked PLC point shows the card's terminal number (4) at its first pin.
           const label = linked && pin.id === def.pins[0].id ? linked.spec : getPinLabel(symbol, def, pin.id);
           if (!label) return null;
-          return <UprightText turn={symbol.rotation} key={`l-${pin.id}`} {...pinLabelProps(pin, def)} text={label} fontSize={8} fontFamily="Arial" fill={ink} />;
+          return <UprightText turn={symbol.rotation} key={`l-${pin.id}`} {...pinLabelProps(pin, def)} listening={false} text={label} fontSize={8} fontFamily="Arial" fill={ink} />;
         })}
         {def.pins.map((pin) => {
           const key = `${symbol.id}:${pin.id}`;
@@ -551,35 +565,16 @@ export function SymbolNode({
           />
         )}
       </Group>
-      {tagLines.length > 0 && (
+      {showBlock && (
         <Group x={tagX} y={tagY}>
-          <Text
-            text={symbol.tag}
-            width={TAG_BLOCK_WIDTH}
-            align={tagAlign}
-            fontSize={11}
-            fontFamily="Arial"
-            fontStyle="bold"
-            fill={ink}
-          />
-          {showSpecInBlock && (
-            <Text
-              y={14}
-              text={symbol.spec}
-              width={TAG_BLOCK_WIDTH}
-              align={tagAlign}
-              fontSize={10}
-              fontFamily="Arial"
-              fill={ink}
-            />
+          {symbol.tag && <Text {...blockLine(symbol.tag, 11, 'bold')} fontFamily="Arial" fill={ink} />}
+          {blockSpec && (
+            <Text {...blockLine(blockSpec, SPEC_FONT)} y={13} lineHeight={SPEC_LINE_H / SPEC_FONT} fontFamily="Arial" fill={ink} />
           )}
           {coilRef && (
             <Text
+              {...blockLine(coilRef.ref, 9)}
               y={refY}
-              text={coilRef.ref}
-              width={TAG_BLOCK_WIDTH}
-              align={tagAlign}
-              fontSize={9}
               fontFamily="Arial"
               fill={contactRef?.problem ? WARN : ink}
               onMouseEnter={(e) => {
@@ -599,11 +594,8 @@ export function SymbolNode({
           {contactRef?.problem && (
             <Text
               name="edit-aid"
+              {...blockLine(`⚠ ${contactRef.problem}`, 8)}
               y={coilRef ? refY + 12 : refY}
-              text={`⚠ ${contactRef.problem}`}
-              width={TAG_BLOCK_WIDTH}
-              align={tagAlign}
-              fontSize={8}
               fontFamily="Arial"
               fill={WARN}
             />

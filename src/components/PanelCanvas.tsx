@@ -9,6 +9,7 @@ import { DEVICE_BY_TYPE, deviceBox } from '../data/deviceLibrary';
 import { DeviceNode } from './DeviceNode';
 import { boxHit, isTypingTarget, normRect, useCanvasPointer } from './useCanvasPointer';
 import { registerStage } from '../canvasRefs';
+import { useLayoutStyle } from '../layoutStyle';
 import type { DeviceInstance, PanelDim, PanelSheet, PartGraphic } from '../types';
 import { dimGeometry, dimText, placeDim, resolveDim, snapPoint, snapPoints, type Pt, type SnapPt } from '../panelDims';
 import { isStaged, schematicTags } from '../layoutSync';
@@ -39,6 +40,8 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [view, setView] = useState({ scale: 0.8, x: 20, y: 20 });
 
+  const realistic = useLayoutStyle((s) => s.style === 'realistic');
+  const setLayoutStyle = useLayoutStyle((s) => s.setStyle);
   const selectedIds = useStore((s) => s.selectedIds);
   const select = useStore((s) => s.select);
   const selectMany = useStore((s) => s.selectMany);
@@ -583,6 +586,14 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
           />
         )}
         {showTemplate && <RailTemplateDialog panel={panel} onClose={() => setShowTemplate(false)} onDone={setNote} />}
+        <IconButton
+          icon="eye"
+          className={realistic ? 'active' : ''}
+          aria-pressed={realistic}
+          label={realistic ? 'Kiểu vẽ: Thực tế' : 'Kiểu vẽ: Kỹ thuật'}
+          tip="Đổi giữa hình thiết bị giống thật (có màu, đổ bóng, vít, cần gạt) và hình nét kỹ thuật. PDF in đúng kiểu đang hiện."
+          onClick={() => setLayoutStyle(realistic ? 'technical' : 'realistic')}
+        />
         <IconButton
           icon="ruler"
           className={showDims ? 'active' : ''}

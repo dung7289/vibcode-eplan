@@ -7,6 +7,7 @@ import { frameColumnAt } from '../paper';
 import { findPart } from '../partLibrary';
 import { isStaged } from '../layoutSync';
 import type { Project, SymbolInstance } from '../types';
+import { oneLine } from '../text';
 
 /** One thing found: a diagram symbol, a wire, or a device of a panel layout. */
 interface Hit {
@@ -65,7 +66,7 @@ function searchProject(project: Project, query: string): Hit[] {
       const def = defOf(sym);
       if (!def || def.connection) continue;
       const part = findPart(project, sym.part);
-      const rest = [sym.spec, sym.funcText ?? '', sym.note ?? '', sym.address ?? '', def.label, part?.orderNr ?? '', part?.description ?? ''];
+      const rest = [oneLine(sym.spec), sym.funcText ?? '', sym.note ?? '', sym.address ?? '', def.label, part?.orderNr ?? '', part?.description ?? ''];
       const rank = rankOf(q, sym.tag, rest);
       if (rank < 0) continue;
       const c = symbolCentre(sym);
@@ -76,7 +77,7 @@ function searchProject(project: Project, query: string): Hit[] {
         id: sym.id,
         title: sym.tag || '(chưa đặt tên)',
         what: def.label,
-        detail: [sym.spec, sym.address, sym.funcText, sym.note, part?.orderNr].filter(Boolean).join(' · '),
+        detail: [oneLine(sym.spec), sym.address, sym.funcText, sym.note, part?.orderNr].filter(Boolean).join(' · '),
         place: `/${si + 1}.${frameColumnAt(c.x, sheet.paper)} · ${sheet.name}`,
         ...c,
         rank,

@@ -1,6 +1,7 @@
 import type { BomRow, Project } from './types';
 import { DEVICE_BY_TYPE, deviceSize } from './data/deviceLibrary';
 import { findPart } from './partLibrary';
+import { oneLine } from './text';
 
 /**
  * Aggregates all panel-layout devices (the physical parts list) into BOM rows.
@@ -18,8 +19,8 @@ export function computeBom(project: Project): BomRow[] {
       if (def?.noBom) continue;
       const rack = def?.body === 'duct' || def?.body === 'rail';
       const part = findPart(project, device.part);
-      let type = device.name?.trim() || part?.description || def?.label || device.type;
-      let spec = device.spec.trim();
+      let type = oneLine(device.name ?? '') || part?.description || def?.label || device.type;
+      let spec = oneLine(device.spec);
       let lengthMm = 0;
       if (rack && def) {
         const { widthMm, heightMm } = deviceSize(device, def);

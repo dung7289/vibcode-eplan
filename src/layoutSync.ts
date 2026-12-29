@@ -5,6 +5,7 @@ import { defOf } from './data/symbolLibrary';
 import { terminalDevice } from './blackBox';
 import { DEVICE_BY_TYPE, deviceBox } from './data/deviceLibrary';
 import { findPart, partDeviceType } from './partLibrary';
+import { oneLine } from './text';
 
 /**
  * Wiring diagram → panel layout (EPLAN "device navigator"): every device drawn in the
@@ -102,7 +103,7 @@ export function schematicParts(sheets: SchematicSheet[]): Map<string, LayoutPart
       if (!def.tagPrefix) continue;
       const [, rank] = PART[def.type] ?? ['generic', 8];
       const list = byTag.get(tag) ?? [];
-      list.push({ type: def.type, spec: sym.spec?.trim() ?? '', def, rank, part: sym.part });
+      list.push({ type: def.type, spec: oneLine(sym.spec ?? ''), def, rank, part: sym.part });
       byTag.set(tag, list);
     }
   }

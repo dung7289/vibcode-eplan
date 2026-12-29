@@ -163,7 +163,7 @@ tool(
     y: z.number(),
     rotation: z.number().optional().describe('0, 90, 180, 270'),
     tag: z.string().optional().describe('mã muốn đặt, ví dụ "-K1"; bỏ trống = tự đánh'),
-    spec: z.string().optional().describe('thông số hiện dưới mã'),
+    spec: z.string().optional().describe('thông số / công dụng hiện dưới mã, xuống dòng bằng \\n'),
   },
 );
 tool('update_symbol', 'Sửa mã, thông số, nhãn chân của một thiết bị.', {

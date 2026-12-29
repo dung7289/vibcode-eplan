@@ -105,6 +105,12 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M6.5 3v5M12 3v5M17.5 3v5M6.5 16v5M12 16v5M17.5 16v5" />
     </>
   ),
+  eye: (
+    <>
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
   layers: (
     <>
       <path d="m12 2 10 5-10 5L2 7z" />

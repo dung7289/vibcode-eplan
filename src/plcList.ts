@@ -3,6 +3,7 @@ import { frameColumnAt } from './paper';
 import { findPart } from './partLibrary';
 import { parseAddress, sameAddress } from './plcAddress';
 import type { PlcIo, Project } from './types';
+import { oneLine } from './text';
 
 /**
  * PLC address list (EPLAN "PLC assignment list"): one row per address of the project, from
@@ -85,7 +86,7 @@ export function plcAddressRows(project: Project): PlcRow[] {
         address: p.address,
         io: p.io,
         card: p.tag,
-        cardSpec: box?.spec ?? '',
+        cardSpec: oneLine(box?.spec ?? ''),
         orderNr: findPart(project, box?.part)?.orderNr ?? '',
         terminal: p.plug ? `${p.plug}:${pointNr(p.spec)}` : pointNr(p.spec),
         channel: p.funcText ?? '',

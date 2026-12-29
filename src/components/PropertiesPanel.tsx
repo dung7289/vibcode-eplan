@@ -131,12 +131,18 @@ export function PropertiesPanel({ sheetId }: { sheetId: string }) {
           <PlcLinkFields sheet={sheet} symbol={symbol} io={def.plcPoint} />
         ) : (
           <div className="field">
-            <label>{def.category === TERMINAL_CATEGORY ? 'Số cầu đấu' : 'Thông số'}</label>
-            <input
-              value={symbol.spec}
-              placeholder="vd: 220V 5A"
-              onChange={(e) => updateSymbol(sheetId, symbol.id, { spec: e.target.value })}
-            />
+            <label>{def.category === TERMINAL_CATEGORY ? 'Số cầu đấu' : 'Thông số / công dụng'}</label>
+            {def.autoNumberSpec || def.category === TERMINAL_CATEGORY ? (
+              <input value={symbol.spec} onChange={(e) => updateSymbol(sheetId, symbol.id, { spec: e.target.value })} />
+            ) : (
+              <textarea
+                rows={Math.max(2, symbol.spec.split('\n').length)}
+                value={symbol.spec}
+                placeholder={'vd: 220V 5A\nEnter để xuống dòng'}
+                title="Nhấn Enter để xuống dòng: mỗi dòng ghi thành một dòng dưới mã thiết bị"
+                onChange={(e) => updateSymbol(sheetId, symbol.id, { spec: e.target.value })}
+              />
+            )}
           </div>
         )}
         {def.tagPrefix && !def.devicePoint && !def.plcPoint && !def.potential && (

@@ -6,6 +6,9 @@ import { deviceSize, plcModuleLabel } from '../data/deviceLibrary';
 import { DeviceShapeRenderer, softColor } from './DeviceShapeRenderer';
 import { UprightText } from './SymbolShapeRenderer';
 import { PartGraphicShape } from './PartGraphicShape';
+import { RealisticBody } from './RealisticDevice';
+import { useLayoutStyle } from '../layoutStyle';
+import { fitText } from './fitText';
 
 interface Props {
   device: DeviceInstance;
@@ -36,6 +39,7 @@ const OUTLINE = '#1f2430';
 export function DeviceNode(props: Props) {
   const { device, def, pxPerMm, selected, single, staged, orphan, snap, onSelect, onDragStart, onDragMove, onDragEnd, onResize, graphic } = props;
   const groupRef = useRef<Konva.Group>(null);
+  const realistic = useLayoutStyle((s) => s.style === 'realistic');
   const [liveSize, setLiveSize] = useState<{ w: number; h: number } | null>(null);
   const size = deviceSize(device, def);
   const w = (liveSize?.w ?? size.widthMm) * pxPerMm;
@@ -55,6 +59,18 @@ export function DeviceNode(props: Props) {
     node.position({ x: s.x * pxPerMm + cx, y: s.y * pxPerMm + cy });
     return s;
   }
+
+  // As wide as the tag itself: a wider box would take the clicks meant for the next device.
+  const tagWidth = fitText(device.tag, w * 3, labelFontSize, 'bold').width;
+  const technical = graphic ? (
+    <>
+      {/* White under the drawing: the device hides the rail and the plate behind it. */}
+      <Rect width={w} height={h} fill="#ffffff" stroke={selected ? '#2563eb' : undefined} strokeWidth={2} />
+      <PartGraphicShape graphic={graphic} w={w} h={h} />
+    </>
+  ) : (
+    <Body def={def} device={device} w={w} h={h} pxPerMm={pxPerMm} stroke={stroke} selected={selected} />
+  );
 
   return (
     <Group
@@ -86,17 +102,9 @@ export function DeviceNode(props: Props) {
         onDragEnd(p.x, p.y);
       }}
     >
-      {graphic ? (
-        <>
-          {/* White under the drawing: the device hides the rail and the plate behind it. */}
-          <Rect width={w} height={h} fill="#ffffff" stroke={selected ? '#2563eb' : undefined} strokeWidth={2} />
-          <PartGraphicShape graphic={graphic} w={w} h={h} />
-        </>
-      ) : (
-        <Body def={def} device={device} w={w} h={h} pxPerMm={pxPerMm} stroke={stroke} selected={selected} />
-      )}
+      {realistic ? <RealisticBody def={def} device={device} w={w} h={h} k={pxPerMm} selected={selected} fallback={technical} /> : technical}
       {hasTag && device.tag && (
-        <UprightText turn={device.rotation} text={device.tag} x={-w} y={h + 3} width={w * 3} align="center" fontSize={labelFontSize} fontStyle="bold" fill={tagColor} />
+        <UprightText turn={device.rotation} text={device.tag} x={(w - tagWidth) / 2} y={h + 3} width={tagWidth} align="center" fontSize={labelFontSize} fontStyle="bold" fill={tagColor} />
       )}
       {hasTag && (device.name || device.spec) && (
         <UprightText
