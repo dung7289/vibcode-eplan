@@ -1,15 +1,18 @@
 import { create } from 'zustand';
-import type { LibraryPart, PartConnection, Project, SymbolInstance } from './types';
+import type { LibraryPart, PartConnection, PartGraphic, Project, SymbolInstance } from './types';
 import { plcAddress, type PlcStarts } from './plcAddress';
 import { plcChannel, plcIo } from './import/partImport';
 import { getMeta, setMeta } from './persistence/projectDb';
 import { DEVICE_BY_TYPE } from './data/deviceLibrary';
+import { s71200Parts } from './data/s71200Parts';
 
 /**
  * Manufacturer parts library (EPLAN "Artikelverwaltung"), in two places:
  * - project library: Project.partLibrary, saved in the project file, so the drawing opens
  *   the same on any computer. A part used in the drawing is copied here by itself.
  * - global library: every project on this computer (browser IndexedDB).
+ * Behind them come the ready-made parts of the app (builtinParts), read only: one of the same
+ * key in the project or global library goes first.
  */
 
 export type PartScope = 'project' | 'global';
@@ -52,16 +55,36 @@ export function mergeParts(list: LibraryPart[], parts: LibraryPart[]): LibraryPa
   return [...byKey.values()].sort((a, b) => a.manufacturer.localeCompare(b.manufacturer) || a.orderNr.localeCompare(b.orderNr));
 }
 
-/** The part `key`: the project's copy first, else the global library's. */
-export function findPart(project: Project, key: string | undefined): LibraryPart | undefined {
-  if (!key) return undefined;
-  return project.partLibrary?.find((p) => p.key === key) ?? useGlobalParts.getState().parts.find((p) => p.key === key);
+/** Short tag of the drawing's origin. */
+export function graphicBadge(g: PartGraphic | undefined): string {
+  if (!g) return 'Khối';
+  return g.src === 'builtin' ? 'Có sẵn' : g.src.toUpperCase();
 }
 
-/** Project with part `key` in its own library (copied from the global one when missing). */
+/** Ready-made parts that come with the app: Siemens S7-1200. */
+export const builtinParts = s71200Parts;
+
+let builtinKeys: Map<string, LibraryPart> | null = null;
+export function builtinPart(key: string | undefined): LibraryPart | undefined {
+  builtinKeys ??= new Map(builtinParts().map((p) => [p.key, p]));
+  return key ? builtinKeys.get(key) : undefined;
+}
+
+/** The part `key` outside the project: global library, else ready-made. */
+function sharedPart(key: string): LibraryPart | undefined {
+  return useGlobalParts.getState().parts.find((p) => p.key === key) ?? builtinPart(key);
+}
+
+/** The part `key`: the project's copy first, else the global library's, else the ready-made one. */
+export function findPart(project: Project, key: string | undefined): LibraryPart | undefined {
+  if (!key) return undefined;
+  return project.partLibrary?.find((p) => p.key === key) ?? sharedPart(key);
+}
+
+/** Project with part `key` in its own library (copied from the global / ready-made one when missing). */
 export function withProjectPart(project: Project, key: string | undefined): Project {
   if (!key || project.partLibrary?.some((p) => p.key === key)) return project;
-  const part = useGlobalParts.getState().parts.find((p) => p.key === key);
+  const part = sharedPart(key);
   return part ? { ...project, partLibrary: mergeParts(project.partLibrary ?? [], [part]) } : project;
 }
 

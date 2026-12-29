@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useStore } from '../store';
-import { findPart, useGlobalParts } from '../partLibrary';
+import { builtinParts, findPart, useGlobalParts } from '../partLibrary';
 
 /** "Mã vật tư hãng" field: give the selected device a part of the project / global library. */
 export function PartPicker({ value, onChange }: { value: string | undefined; onChange: (key: string | undefined) => void }) {
@@ -9,7 +9,9 @@ export function PartPicker({ value, onChange }: { value: string | undefined; onC
   const options = useMemo(() => {
     const own = project.partLibrary ?? [];
     const keys = new Set(own.map((p) => p.key));
-    return { own, global: globalParts.filter((p) => !keys.has(p.key)) };
+    const global = globalParts.filter((p) => !keys.has(p.key));
+    for (const p of global) keys.add(p.key);
+    return { own, global, builtin: builtinParts().filter((p) => !keys.has(p.key)) };
   }, [project.partLibrary, globalParts]);
   const part = findPart(project, value);
 
@@ -37,6 +39,13 @@ export function PartPicker({ value, onChange }: { value: string | undefined; onC
             ))}
           </optgroup>
         )}
+        <optgroup label="Có sẵn: Siemens S7-1200">
+          {options.builtin.map((p) => (
+            <option key={p.key} value={p.key}>
+              {p.manufacturer} {p.orderNr} · {p.description}
+            </option>
+          ))}
+        </optgroup>
       </select>
       {part && (
         <div className="part-dim">

@@ -32,6 +32,7 @@ import { deviceMount, mountOf } from './panelArrange';
 import { applySections } from './panelSections';
 import { nextStarts, plcAddress, type PlcStarts } from './plcAddress';
 import { findPart, partDeviceType, partLetter, partSymbols, withProjectPart } from './partLibrary';
+import { boardSpot, withBoards } from './s7Boards';
 import {
   createSymbolNamer,
   createWireNamer,
@@ -940,11 +941,13 @@ export const useStore = create<Store>((set) => ({
       const type = partDeviceType(part);
       const def = DEVICE_BY_TYPE[type];
       const project = withProjectPart(s.project, key);
+      // An S7-1200 signal board dropped on a CPU goes into its slot.
+      const spot = boardSpot(project.panelSheets.find((p) => p.id === panelId), key, xMm, yMm) ?? { x: xMm, y: yMm };
       const instance: DeviceInstance = {
         id: uuid(),
         type,
-        xMm,
-        yMm,
+        xMm: spot.x,
+        yMm: spot.y,
         rotation: 0,
         tag: nextDeviceTag(project, panelId, partLetter(part)),
         spec: '',
@@ -989,13 +992,15 @@ export const useStore = create<Store>((set) => ({
   moveDevices: (panelId, ids, dxMm, dyMm) =>
     set((s) => {
       if (dxMm === 0 && dyMm === 0) return {};
-      const move = new Set(ids);
-      return changePanel(s, panelId, (p) => ({
-        ...p,
-        devices: p.devices.map((d) =>
-          move.has(d.id) ? { ...d, xMm: Math.round((d.xMm + dxMm) * 2) / 2, yMm: Math.round((d.yMm + dyMm) * 2) / 2 } : d,
-        ),
-      }));
+      return changePanel(s, panelId, (p) => {
+        const move = withBoards(p.devices, ids);
+        return {
+          ...p,
+          devices: p.devices.map((d) =>
+            move.has(d.id) ? { ...d, xMm: Math.round((d.xMm + dxMm) * 2) / 2, yMm: Math.round((d.yMm + dyMm) * 2) / 2 } : d,
+          ),
+        };
+      });
     }),
 
   updateDevice: (panelId, id, patch) =>

@@ -4,7 +4,7 @@ import { DEVICE_BY_TYPE, deviceSize } from '../data/deviceLibrary';
 import { PartPicker } from './PartPicker';
 import { deviceMount } from '../panelArrange';
 import { cutoutText, defaultCutout, parseCutout } from '../cutout';
-import { useGlobalParts } from '../partLibrary';
+import { graphicBadge, useGlobalParts } from '../partLibrary';
 import { PartDxfDialog, graphicLabel } from './PartDxfDialog';
 import { PanelSizeFields } from './PanelSizeFields';
 
@@ -145,7 +145,7 @@ export function DevicePropertiesPanel({ panelId }: { panelId: string }) {
             <div className="field">
               <label>Hình trên layout</label>
               <div className="part-graphic-row">
-                <span className={`graphic-badge ${graphic?.src ?? ''}`}>{graphic ? graphic.src.toUpperCase() : 'Khối'}</span>
+                <span className={`graphic-badge ${graphic?.src ?? ''}`}>{graphicBadge(graphic)}</span>
                 <span className="part-dim" title={graphicLabel(graphic)}>
                   {graphicLabel(graphic)}
                 </span>

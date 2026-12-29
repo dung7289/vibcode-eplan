@@ -1194,6 +1194,25 @@ button.primary {
   color: #2563eb;
 }
 
+.builtin-title {
+  margin: 6px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.builtin-group {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 4px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.builtin-group:hover {
+  background: #eef2ff;
+}
+
 .part-desc {
   font-size: 11px;
   color: #4b5563;
@@ -1309,6 +1328,11 @@ button.primary {
 .graphic-badge.dxf {
   background: #dcfce7;
   color: #15803d;
+}
+
+.graphic-badge.builtin {
+  background: #ccfbf1;
+  color: #0f766e;
 }
 
 .graphic-badge.edz {

@@ -9,7 +9,8 @@ import { terminalDevice } from './blackBox';
 import { deviceSectionOf } from './panelSections';
 import { plcAddressRows } from './plcList';
 import { isStaged, schematicParts } from './layoutSync';
-import type { PanelSheet, Project, SchematicSheet, SymbolInstance, Wire, WireEndpoint } from './types';
+import { isBoardOnCpu } from './s7Boards';
+import type { DeviceInstance, PanelSheet, Project, SchematicSheet, SymbolInstance, Wire, WireEndpoint } from './types';
 
 // Reports built from the wiring diagram, EPLAN style: terminal diagram (Klemmenplan),
 // cable list (Kabelübersicht) and the design check (Prüfläufe).
@@ -458,7 +459,7 @@ function panelIssues(project: Project): Issue[] {
   const issues: Issue[] = [];
   const EPS = 0.5; // mm of touching allowed
   for (const panel of project.panelSheets) {
-    type Item = { id: string; name: string; kind: 'part' | 'rail' | 'duct'; b: ReturnType<typeof deviceBox> };
+    type Item = { id: string; name: string; kind: 'part' | 'rail' | 'duct'; b: ReturnType<typeof deviceBox>; d: DeviceInstance };
     const items: Item[] = [];
     for (const d of panel.devices) {
       const def = DEVICE_BY_TYPE[d.type];
@@ -466,7 +467,7 @@ function panelIssues(project: Project): Issue[] {
       const kind = def.body === 'rail' ? 'rail' : def.body === 'duct' ? 'duct' : 'part';
       const name = d.tag || (kind === 'rail' ? 'Thanh DIN' : kind === 'duct' ? 'Máng điện' : def.label);
       const b = deviceBox(d, def);
-      items.push({ id: d.id, name, kind, b });
+      items.push({ id: d.id, name, kind, b, d });
       if (b.x1 < -EPS || b.y1 < -EPS || b.x2 > panel.widthMm + EPS || b.y2 > panel.heightMm + EPS) {
         issues.push({
           level: 'error',
@@ -487,6 +488,8 @@ function panelIssues(project: Project): Issue[] {
         // parts sit on rails; rails crossing each other or meeting a duct at its end are left alone
         if (kinds === 'part-rail' || kinds === 'rail-rail' || kinds === 'duct-duct') continue;
         if (!overlap(a.b, b.b)) continue;
+        // a signal board plugged into its CPU
+        if (isBoardOnCpu(a.d, b.d) || isBoardOnCpu(b.d, a.d)) continue;
         const onDuct = kinds === 'duct-part' || kinds === 'duct-rail';
         issues.push({
           level: 'warn',

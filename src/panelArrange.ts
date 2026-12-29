@@ -1,4 +1,6 @@
 import { DEVICE_BY_TYPE, deviceBox, deviceSize } from './data/deviceLibrary';
+import { isS7Board, s7Module } from './data/s71200Parts';
+import { boardSpot, hostCpu } from './s7Boards';
 import type { DeviceInstance, PanelSheet } from './types';
 
 /**
@@ -65,6 +67,7 @@ export interface ArrangeResult {
 /**
  * Puts DIN-mounted devices on the panel's horizontal DIN rails: top rail first, left to right,
  * `gap` mm apart, centred on the rail, skipping devices already sitting on a rail.
+ * S7-1200 signal boards go into the slot of a CPU instead, and follow a CPU that is moved.
  * `ids`: devices to arrange (the selection); empty = those still in the waiting area outside the panel.
  */
 export function arrangeOnDin(panel: PanelSheet, ids: string[], isWaiting: (d: DeviceInstance) => boolean, gap = 2): ArrangeResult {
@@ -74,18 +77,19 @@ export function arrangeOnDin(panel: PanelSheet, ids: string[], isWaiting: (d: De
     .filter(({ b }) => b.x2 - b.x1 >= b.y2 - b.y1)
     .sort((a, b) => a.b.y1 - b.b.y1 || a.b.x1 - b.b.x1);
 
+  const isBoard = (d: DeviceInstance) => isS7Board(s7Module(d.part));
   const pick = new Set(ids);
   const chosen = panel.devices.filter((d) => (pick.size ? pick.has(d.id) : isWaiting(d)));
   const todo = chosen
-    .filter((d) => deviceMount(d) === 'din')
+    .filter((d) => deviceMount(d) === 'din' && !isBoard(d))
     .sort((a, b) => DIN_ORDER[a.type] - DIN_ORDER[b.type] || tagCompare(a.tag, b.tag));
-  const other = chosen.filter((d) => deviceMount(d) !== 'din' && deviceMount(d) !== 'none').length;
+  let other = chosen.filter((d) => deviceMount(d) !== 'din' && deviceMount(d) !== 'none').length;
   const moving = new Set(todo.map((d) => d.id));
 
   // Space already taken on each rail by devices that stay.
   const taken = rails.map(({ b }) =>
     panel.devices
-      .filter((d) => !moving.has(d.id) && mountOf(d.type) !== 'none' && DEVICE_BY_TYPE[d.type])
+      .filter((d) => !moving.has(d.id) && !isBoard(d) && mountOf(d.type) !== 'none' && DEVICE_BY_TYPE[d.type])
       .map((d) => deviceBox(d, DEVICE_BY_TYPE[d.type]))
       .filter((o) => o.x2 > b.x1 && o.x1 < b.x2 && o.y2 > b.y1 && o.y1 < b.y2)
       .map((o) => [o.x1, o.x2] as [number, number]),
@@ -123,6 +127,35 @@ export function arrangeOnDin(panel: PanelSheet, ids: string[], isWaiting: (d: De
       cursor = rails[r] ? rails[r].b.x1 + 5 : 0;
     }
     if (!done) notFit.push(d.tag || DEVICE_BY_TYPE[d.type]?.label || d.type);
+  }
+
+  // Signal boards: with the CPU they sit on, else into the first free slot of a CPU in the panel.
+  const picked = new Set(chosen.map((d) => d.id));
+  const cpus = panel.devices.filter((d) => s7Module(d.part) && !isBoard(d) && (moved.has(d.id) || !isWaiting(d)));
+  const after = cpus.map((d) => ({ ...d, ...moved.get(d.id), ...(moved.has(d.id) ? { rotation: 0 } : {}) }));
+  const seated: DeviceInstance[] = [];
+  const loose: DeviceInstance[] = [];
+  for (const d of panel.devices.filter(isBoard)) {
+    const host = hostCpu(cpus, d);
+    const to = host && moved.get(host.id);
+    if (host && to) moved.set(d.id, { xMm: d.xMm + to.xMm - host.xMm, yMm: d.yMm + to.yMm - host.yMm });
+    if (host) seated.push({ ...d, ...moved.get(d.id) });
+    else if (picked.has(d.id)) loose.push(d);
+  }
+  for (const d of loose.sort((a, b) => tagCompare(a.tag, b.tag))) {
+    const board = s7Module(d.part)!;
+    let spot: { x: number; y: number } | undefined;
+    for (const cpu of after) {
+      const m = s7Module(cpu.part)!;
+      spot = boardSpot({ devices: [cpu, ...seated] }, d.part!, cpu.xMm + (m.w - board.w) / 2, cpu.yMm + (m.h - board.h) / 2);
+      if (spot) break;
+    }
+    if (!spot) {
+      other++;
+      continue;
+    }
+    moved.set(d.id, { xMm: spot.x, yMm: spot.y });
+    seated.push({ ...d, xMm: spot.x, yMm: spot.y });
   }
 
   return {

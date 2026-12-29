@@ -31,6 +31,7 @@ export function savePartGraphic(key: string, graphic: PartGraphic | undefined, s
 /** Where the part's layout drawing comes from, in a few words. */
 export function graphicLabel(g: PartGraphic | undefined): string {
   if (!g) return 'Khối chữ nhật (chưa có hình)';
+  if (g.src === 'builtin') return 'Hình có sẵn trong app (vẽ theo hình và kích thước của hãng)';
   return g.src === 'dxf' ? `DXF${g.file ? ': ' + g.file : ''}` : 'Từ file EDZ (macro EPLAN)';
 }
 

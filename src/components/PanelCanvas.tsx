@@ -13,6 +13,8 @@ import { useLayoutStyle } from '../layoutStyle';
 import type { DeviceInstance, PanelDim, PanelSheet, PartGraphic } from '../types';
 import { dimGeometry, dimText, placeDim, resolveDim, snapPoint, snapPoints, type Pt, type SnapPt } from '../panelDims';
 import { isStaged, schematicTags } from '../layoutSync';
+import { boardSpot, withBoards } from '../s7Boards';
+import { isS7Board, s7Module } from '../data/s71200Parts';
 import { panelSections } from '../panelSections';
 import { doorCutoutToCadDocument, downloadText, exportCadDocumentToDxf, safeFileName } from '../utils/dxfEngine';
 import { findPart, useGlobalParts } from '../partLibrary';
@@ -171,7 +173,7 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
     const parts = [
       res.placed ? `Đã xếp ${res.placed} thiết bị lên ${res.rails} thanh DIN.` : ids.length ? 'Không có thiết bị lắp DIN nào trong các thiết bị đang chọn.' : 'Không còn thiết bị lắp DIN nào ở khu chờ.',
       res.notFit.length ? `Hết chỗ cho: ${res.notFit.join(', ')} (thêm hoặc kéo dài thanh DIN).` : '',
-      res.other ? `${res.other} thiết bị lắp trên tấm/cửa (MCCB, biến tần, đèn, đồng hồ…) cần tự đặt.` : '',
+      res.other ? `${res.other} thiết bị lắp trên tấm/cửa (MCCB, biến tần, đèn, đồng hồ, board chưa có khe CPU trống…) cần tự đặt.` : '',
     ];
     setNote(parts.filter(Boolean).join(' '));
   }
@@ -200,6 +202,12 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
     [panel.devices, drag],
   );
 
+  /** Signal boards last: they lie on their CPU, whichever was added first. */
+  const drawOrder = useMemo(() => {
+    const isBoard = (d: DeviceInstance) => isS7Board(s7Module(d.part));
+    return liveDevices.some(isBoard) ? [...liveDevices.filter((d) => !isBoard(d)), ...liveDevices.filter(isBoard)] : liveDevices;
+  }, [liveDevices]);
+
   /** Boxes (mm) that a dragged device lines up with: the other devices and the panel itself. */
   const snapTargets = useMemo(() => {
     if (!drag) return [];
@@ -212,6 +220,11 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
 
   /** Moves the lead device's top-left so an edge or centre lands on another device's edge or centre. */
   function snapLead(device: DeviceInstance, xMm: number, yMm: number) {
+    // A signal board over an S7-1200 CPU goes into its slot.
+    if (device.part && !device.rotation) {
+      const slot = boardSpot({ devices: panel.devices.filter((d) => d.id !== device.id && !drag?.ids.has(d.id)) }, device.part, xMm, yMm);
+      if (slot) return slot;
+    }
     const def = DEVICE_BY_TYPE[device.type];
     let x = Math.round(xMm);
     let y = Math.round(yMm);
@@ -744,7 +757,7 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
           </Layer>
         )}
         <Layer listening={!measure}>
-          {liveDevices.map((device) => {
+          {drawOrder.map((device) => {
             const def = DEVICE_BY_TYPE[device.type];
             if (!def) return null;
             const original = panel.devices.find((d) => d.id === device.id) ?? device;
@@ -773,7 +786,7 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
                   const cur = useStore.getState().selectedIds;
                   const ids = cur.includes(device.id) ? cur : [device.id];
                   if (!cur.includes(device.id)) select({ kind: 'device', id: device.id });
-                  setDrag({ leadId: device.id, ids: new Set(ids), dx: 0, dy: 0 });
+                  setDrag({ leadId: device.id, ids: withBoards(panel.devices, ids), dx: 0, dy: 0 });
                 }}
                 onDragMove={(xMm, yMm) => {
                   const dx = xMm - original.xMm;

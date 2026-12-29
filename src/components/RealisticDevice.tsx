@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 import { Circle, Ellipse, Group, Line, Rect } from 'react-konva';
 import { UprightText } from './SymbolShapeRenderer';
+import { S71200Front } from './S71200Front';
 import { plcModuleLabel } from '../data/deviceLibrary';
+import { s7Module } from '../data/s71200Parts';
 import type { DeviceDef, DeviceInstance } from '../types';
 
 /**
@@ -845,11 +847,14 @@ const RENDERERS: Record<string, (p: P) => ReactNode> = {
 
 /** Realistic drawing of a device in its own (unrotated) frame, or `fallback` if there is none. */
 export function RealisticBody({ def, device, w, h, k, selected, fallback }: { def: DeviceDef; device: DeviceInstance; w: number; h: number; k: number; selected: boolean; fallback: ReactNode }) {
+  const s7 = s7Module(device.part);
   const render = RENDERERS[def.type];
-  if (!render) return fallback;
+  if (!s7 && !render) return fallback;
   return (
     <>
-      {render({ def, device, w, h, k, turn: device.rotation })}
+      {/* The painted front takes no clicks itself: a clear surface over it does. */}
+      {s7 && <Rect width={w} height={h} fill="transparent" />}
+      {s7 ? <S71200Front module={s7} w={w} h={h} /> : render({ def, device, w, h, k, turn: device.rotation })}
       {selected && <Rect width={w} height={h} stroke="#2563eb" strokeWidth={2.5} dash={[6, 3]} listening={false} />}
     </>
   );

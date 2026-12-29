@@ -4,6 +4,8 @@ import type { LibraryPart } from '../types';
 import { DEVICE_LIBRARY } from '../data/deviceLibrary';
 import { importPartFiles } from '../import/partImport';
 import {
+  builtinParts,
+  graphicBadge,
   loadGlobalParts,
   mergeParts,
   partDeviceType,
@@ -27,7 +29,7 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
   const project = useStore((s) => s.project);
   const setPartLibrary = useStore((s) => s.setPartLibrary);
   const globalParts = useGlobalParts((s) => s.parts);
-  const [scope, setScope] = useState<PartScope>('project');
+  const [scope, setScope] = useState<PartScope | 'builtin'>('project');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -41,7 +43,9 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
 
   const projectParts = useMemo(() => project.partLibrary ?? [], [project.partLibrary]);
   const used = useMemo(() => usedPartKeys(project), [project]);
-  const list = scope === 'project' ? projectParts : globalParts;
+  /** Ready-made parts are read only: copied into the project to change them. */
+  const fixed = scope === 'builtin';
+  const list = scope === 'project' ? projectParts : fixed ? builtinParts() : globalParts;
   const save = (scopeOf: PartScope, parts: LibraryPart[]) => (scopeOf === 'project' ? setPartLibrary(parts) : setGlobalParts(parts));
 
   const q = query.trim().toLowerCase();
@@ -50,7 +54,7 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
   );
 
   async function onFiles(files: File[]) {
-    if (!files.length) return;
+    if (!files.length || scope === 'builtin') return;
     setBusy(true);
     setNote('');
     setErrors([]);
@@ -77,10 +81,12 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
   }
 
   function update(key: string, patch: Partial<LibraryPart>) {
+    if (scope === 'builtin') return;
     save(scope, list.map((p) => (p.key === key ? { ...p, ...patch } : p)));
   }
 
   function remove(p: LibraryPart) {
+    if (scope === 'builtin') return;
     if (scope === 'project' && used.has(p.key)) {
       window.alert(`${p.orderNr} đang được dùng trong bản vẽ: bỏ gán mã ở thiết bị trước khi xóa khỏi thư viện dự án.`);
       return;
@@ -122,11 +128,16 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
           <button className={scope === 'global' ? 'active' : ''} onClick={() => setScope('global')}>
             Thư viện chung máy này ({globalParts.length})
           </button>
+          <button className={fixed ? 'active' : ''} onClick={() => setScope('builtin')}>
+            Có sẵn: Siemens S7-1200 ({builtinParts().length})
+          </button>
         </div>
         <div className="part-lib-bar">
-          <button className="primary" disabled={busy} onClick={() => fileRef.current?.click()}>
-            {busy ? 'Đang đọc file…' : `Nhập file .edz / .xml vào ${scope === 'project' ? 'dự án' : 'thư viện chung'}…`}
-          </button>
+          {!fixed && (
+            <button className="primary" disabled={busy} onClick={() => fileRef.current?.click()}>
+              {busy ? 'Đang đọc file…' : `Nhập file .edz / .xml vào ${scope === 'project' ? 'dự án' : 'thư viện chung'}…`}
+            </button>
+          )}
           <input
             ref={fileRef}
             type="file"
@@ -186,7 +197,7 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
                     )}
                   </td>
                   <td>
-                    <input value={p.description} onChange={(e) => update(p.key, { description: e.target.value })} />
+                    <input value={p.description} readOnly={fixed} onChange={(e) => update(p.key, { description: e.target.value })} />
                   </td>
                   <td>{size(p)}</td>
                   <td title={p.connections.map((c) => `${c.group ? c.group + ':' : ''}${c.designation}${c.text ? ' ' + c.text : ''}`).join('\n')}>
@@ -197,11 +208,12 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
                       className="part-letter"
                       value={p.codeLetter ?? ''}
                       maxLength={3}
+                      readOnly={fixed}
                       onChange={(e) => update(p.key, { codeLetter: e.target.value.toUpperCase() || undefined })}
                     />
                   </td>
                   <td>
-                    <select value={partDeviceType(p)} onChange={(e) => update(p.key, { deviceType: e.target.value })}>
+                    <select value={partDeviceType(p)} disabled={fixed} onChange={(e) => update(p.key, { deviceType: e.target.value })}>
                       {LAYOUT_KINDS.map((d) => (
                         <option key={d.type} value={d.type}>
                           {d.label}
@@ -210,11 +222,13 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
                     </select>
                   </td>
                   <td className="part-graphic-cell" title={graphicLabel(p.graphic)}>
-                    <span className={`graphic-badge ${p.graphic?.src ?? ''}`}>{p.graphic ? p.graphic.src.toUpperCase() : 'Khối'}</span>
-                    <button className="small" onClick={() => openDxf(p)} title="Lấy hình mặt trước từ bản vẽ DXF của hãng">
-                      DXF…
-                    </button>
-                    {p.graphic && (
+                    <span className={`graphic-badge ${p.graphic?.src ?? ''}`}>{graphicBadge(p.graphic)}</span>
+                    {!fixed && (
+                      <button className="small" onClick={() => openDxf(p)} title="Lấy hình mặt trước từ bản vẽ DXF của hãng">
+                        DXF…
+                      </button>
+                    )}
+                    {!fixed && p.graphic && (
                       <button className="small" onClick={() => dropGraphic(p)} title="Bỏ hình: vẽ bằng khối chữ nhật">
                         ✕
                       </button>
@@ -224,9 +238,11 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
                     <button className="small" onClick={() => copyOver(p)} title={scope === 'project' ? 'Chép sang thư viện chung (dùng cho dự án khác)' : 'Chép vào thư viện dự án'}>
                       {scope === 'project' ? '→ Chung' : '→ Dự án'}
                     </button>
-                    <button className="small" onClick={() => remove(p)}>
-                      Xóa
-                    </button>
+                    {!fixed && (
+                      <button className="small" onClick={() => remove(p)}>
+                        Xóa
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

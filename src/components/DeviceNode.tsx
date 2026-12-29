@@ -7,6 +7,7 @@ import { DeviceShapeRenderer, softColor } from './DeviceShapeRenderer';
 import { UprightText } from './SymbolShapeRenderer';
 import { PartGraphicShape } from './PartGraphicShape';
 import { RealisticBody } from './RealisticDevice';
+import { isS7Board, s7Module } from '../data/s71200Parts';
 import { useLayoutStyle } from '../layoutStyle';
 import { fitText } from './fitText';
 
@@ -62,6 +63,10 @@ export function DeviceNode(props: Props) {
 
   // As wide as the tag itself: a wider box would take the clicks meant for the next device.
   const tagWidth = fitText(device.tag, w * 3, labelFontSize, 'bold').width;
+  // A signal board lies inside its CPU: its tag goes on the board, below it is the CPU's own text.
+  const onBoard = isS7Board(s7Module(device.part));
+  const boardFont = Math.min(labelFontSize, Math.max(5, w / 3));
+  const boardTagWidth = fitText(device.tag, w * 3, boardFont, 'bold').width + 2;
   const technical = graphic ? (
     <>
       {/* White under the drawing: the device hides the rail and the plate behind it. */}
@@ -103,10 +108,16 @@ export function DeviceNode(props: Props) {
       }}
     >
       {realistic ? <RealisticBody def={def} device={device} w={w} h={h} k={pxPerMm} selected={selected} fallback={technical} /> : technical}
-      {hasTag && device.tag && (
+      {hasTag && device.tag && onBoard && (
+        <Group x={(w - boardTagWidth) / 2} y={(h - boardFont) / 2 - 1} listening={false}>
+          <Rect width={boardTagWidth} height={boardFont + 2} fill="#ffffff" stroke={OUTLINE} strokeWidth={0.4} />
+          <UprightText turn={device.rotation} text={device.tag} x={0} y={1} width={boardTagWidth} align="center" fontSize={boardFont} fontStyle="bold" fill={tagColor} />
+        </Group>
+      )}
+      {hasTag && device.tag && !onBoard && (
         <UprightText turn={device.rotation} text={device.tag} x={(w - tagWidth) / 2} y={h + 3} width={tagWidth} align="center" fontSize={labelFontSize} fontStyle="bold" fill={tagColor} />
       )}
-      {hasTag && (device.name || device.spec) && (
+      {hasTag && !onBoard && (device.name || device.spec) && (
         <UprightText
           turn={device.rotation}
           text={device.name || device.spec}

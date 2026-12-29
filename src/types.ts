@@ -371,14 +371,14 @@ export interface LibraryPart {
 
 /**
  * Front view of a manufacturer part at its real size: millimetres from the top-left corner,
- * y pointing down. From the maker's DXF drawing (the exact one) or the EPLAN panel-layout
- * macro in the .edz.
+ * y pointing down. From the maker's DXF drawing (the exact one), the EPLAN panel-layout
+ * macro in the .edz, or drawn by the app for its ready-made parts (builtin).
  */
 export interface PartGraphic {
   /** Size of the view (mm). */
   w: number;
   h: number;
-  src: 'dxf' | 'edz';
+  src: 'dxf' | 'edz' | 'builtin';
   /** File it came from. */
   file?: string;
   /** Polylines: x1, y1, x2, y2 … */
