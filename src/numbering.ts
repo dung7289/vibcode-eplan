@@ -3,6 +3,7 @@ import { frameColumnAt } from './paper';
 import { placedPins } from './autoConnect';
 import { netPotentials, wireNets } from './connections';
 import { powerPinPhase, tracePowerCircuits } from './powerCable';
+import { isCoil } from './crossRef';
 import type { NumberingSettings, PaperSetting, Project, SymbolDef, SymbolInstance, Wire } from './types';
 
 /**
@@ -178,9 +179,11 @@ function byPosition(a: Positioned, b: Positioned) {
 }
 
 /**
- * Renumber every lettered device tag by the current rule, in reading order. Symbols that
- * share a tag (coil + contacts of one contactor) keep sharing the new one; panel devices
- * carrying an old schematic tag follow it.
+ * Renumber every lettered device tag by the current rule, in reading order: page, then
+ * frame column left → right, then top → bottom. A device drawn in several places (coil +
+ * contacts of one contactor) is placed by its main part, the coil (or overload element),
+ * wherever its contacts are; one without a main part by its first symbol. Symbols that
+ * share a tag keep sharing the new one; panel devices carrying an old schematic tag follow it.
  */
 export function renumberDeviceTags(project: Project): Project {
   const settings = numberingOf(project);
@@ -188,12 +191,18 @@ export function renumberDeviceTags(project: Project): Project {
     sh.symbols.map((sym) => ({ sym, page: i + 1, paper: sh.paper, ...symbolCenter(sym) })),
   );
   entries.sort(byPosition);
-  const map = new Map<string, string>();
   const used = new Set<string>();
   for (const e of entries) if (!SYMBOL_BY_TYPE[e.sym.type]?.tagPrefix) used.add(e.sym.tag);
+  // Where each device sits: its first coil, else its first symbol (entries are in reading order).
+  const anchor = new Map<string, (typeof entries)[number]>();
   for (const e of entries) {
+    if (!SYMBOL_BY_TYPE[e.sym.type]?.tagPrefix || !e.sym.tag) continue;
+    const have = anchor.get(e.sym.tag);
+    if (!have || (isCoil(e.sym.type) && !isCoil(have.sym.type))) anchor.set(e.sym.tag, e);
+  }
+  const map = new Map<string, string>();
+  for (const e of [...anchor.values()].sort(byPosition)) {
     const def = SYMBOL_BY_TYPE[e.sym.type];
-    if (!def?.tagPrefix || !e.sym.tag || map.has(e.sym.tag)) continue;
     const t = nextName(settings.tagPattern, { letter: letterOf(e.sym.tag, def), page: e.page, column: frameColumnAt(e.x, e.paper) }, used);
     used.add(t);
     map.set(e.sym.tag, t);
