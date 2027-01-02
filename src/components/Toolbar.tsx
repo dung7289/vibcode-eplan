@@ -81,9 +81,10 @@ function BackupReminder() {
 }
 
 function SaveIndicator() {
-  const { saving, savedAt, savedToFolder, error, folderState, fileName } = useSaveStatus();
+  const { saving, savedAt, savedToFolder, error, folderState, fileName, notice } = useSaveStatus();
   if (error) return <span className="toolbar-error" title={error}>⚠ {error}</span>;
   if (saving) return <span className="save-status">Đang lưu…</span>;
+  if (notice) return <span className="save-status" title={fileName ?? ''}>↻ {notice}</span>;
   if (!savedAt) return <span className="save-status">Tự động lưu đang bật</span>;
   const time = new Date(savedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   return (
@@ -184,8 +185,8 @@ export function Toolbar() {
         Quy tắc đánh số
       </button>
       {showNumbering && <NumberingDialog onClose={() => setShowNumbering(false)} />}
-      <button title="Tự tính cáp động lực cho động cơ theo át, khởi, biến tần (bảng chọn thiết bị Schneider / Moeller)" onClick={() => setShowCable(true)}>
-        Tính cáp động lực
+      <button title="Tự tính cáp động lực cho động cơ theo át, khởi, biến tần (bảng chọn thiết bị Schneider / Moeller) và bảng đầu cos" onClick={() => setShowCable(true)}>
+        Tính cáp, đầu cos
       </button>
       {showCable && <PowerCableDialog onClose={() => setShowCable(false)} />}
       <button title="Chọn, sửa mẫu khung tên và điền thông tin công ty, người thiết kế…" onClick={() => setShowTitle(true)}>

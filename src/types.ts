@@ -102,8 +102,8 @@ export interface SymbolInstance {
   spec: string;
   /** Per-instance connection point designations overriding the library ones (e.g. 13,14 → 23,24). */
   pinLabels?: string[];
-  /** Coil: auxiliary contacts the real device has (overrides the library default). */
-  auxContacts?: { no: number; nc: number };
+  /** Coil: auxiliary contacts the real device has (overrides the library default), `pairs`: by the maker's numbers. */
+  auxContacts?: { no: number; nc: number; pairs?: { no: [string, string][]; nc: [string, string][] } };
   /** Black box: its size in px (multiples of the 20 px grid). */
   width?: number;
   height?: number;
@@ -295,6 +295,16 @@ export interface Revision {
   by: string;
 }
 
+/** Lugs of the power circuits. */
+export interface LugSettings {
+  /** Lug of wires up to 6 mm² on small screws (M3-M5): fork, ferrule or ring. */
+  small: 'fork' | 'ferrule' | 'ring';
+  /** The overload relay plugs straight into the contactor: no wire, no lugs between them. */
+  plugRelay: boolean;
+  /** Terminals set by hand, by LugTerminalRow.key: "clamp" or "M8". */
+  terminals: Record<string, string>;
+}
+
 /** How the accessory materials are estimated. */
 export interface AccessorySettings {
   /** Average length of one wire inside the panel (m). */
@@ -411,6 +421,8 @@ export interface Project {
   id?: string;
   /** ISO time of the last change saved (newest copy wins between browser and folder). */
   updatedAt?: string;
+  /** Format of the .json file (FORMAT_VERSION); only in saved files, absent in older ones. */
+  formatVersion?: number;
   name: string;
   schematicSheets: SchematicSheet[];
   panelSheets: PanelSheet[];
@@ -436,6 +448,8 @@ export interface Project {
   cableLengths?: Record<string, number>;
   /** Accessory estimate settings (wires inside the panel, lugs, labels, DIN end stops). */
   accessories?: AccessorySettings;
+  /** Lugs of the power circuits: kind for small screws, terminals set by hand. */
+  lugs?: LugSettings;
   /** 2D CAD drawing (cabinet layout, imported DXF/DWG), mm, Y up. */
   cadDocument?: CadDocument;
 }

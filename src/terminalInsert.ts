@@ -1,6 +1,7 @@
 import { defOf, SYMBOL_BY_TYPE } from './data/symbolLibrary';
+import { boxOf } from './blackBox';
 import { getPinAbsolute, routeWire } from './geometry';
-import type { SymbolDef, SymbolInstance, Wire } from './types';
+import type { SymbolInstance, Wire } from './types';
 
 /**
  * Putting terminals onto existing wires (EPLAN "insert terminal"): one dropped on a wire
@@ -20,6 +21,7 @@ export interface WireSegment {
 
 export interface TerminalPlacement {
   type: string;
+  rotation: number;
   x: number;
   y: number;
   wireId: string;
@@ -55,25 +57,56 @@ function endPoint(sym: SymbolInstance | undefined, pinId: string) {
   return def && pin ? getPinAbsolute(sym, def, pin) : null;
 }
 
-/** A through terminal: exactly two pins, on one vertical or one horizontal line. */
-export function throughAxis(def: SymbolDef | undefined): 'v' | 'h' | null {
-  if (!def || def.pins.length !== 2) return null;
-  const [a, b] = def.pins;
-  if (a.x === b.x && a.y !== b.y) return 'v';
-  if (a.y === b.y && a.x !== b.x) return 'h';
+/** The plain terminal is drawn once per direction, so its number stays beside it on both. */
+const TWIN: Record<string, string> = { terminal: 'terminal_h', terminal_h: 'terminal' };
+
+interface Through {
+  type: string;
+  rotation: number;
+  /** The two pins the wire runs through, relative to the symbol's x/y. */
+  pins: { id: string; x: number; y: number }[];
+}
+
+/** Two pins of `type` turned by `rotation` that lie on one vertical / horizontal line. */
+function pinsAlong(type: string, rotation: number, vertical: boolean): Through | null {
+  const def = SYMBOL_BY_TYPE[type];
+  if (!def?.autoNumberSpec) return null;
+  const pins = def.pins.map((pin) => {
+    const p = getPinAbsolute({ x: 0, y: 0, rotation }, def, pin);
+    return { id: pin.id, x: Math.round(p.x), y: Math.round(p.y) };
+  });
+  for (let i = 0; i < pins.length; i++) {
+    for (let j = i + 1; j < pins.length; j++) {
+      const [a, b] = [pins[i], pins[j]];
+      if (vertical ? a.x === b.x && a.y !== b.y : a.y === b.y && a.x !== b.x) return { type, rotation, pins: [a, b] };
+    }
+  }
   return null;
 }
 
+/** How a terminal of `type` sits on a vertical / horizontal wire: as picked, else its twin, else turned. */
+function fitTerminal(type: string, vertical: boolean, rotation = 0): Through | null {
+  return (
+    pinsAlong(type, rotation, vertical) ??
+    (TWIN[type] ? pinsAlong(TWIN[type], 0, vertical) : null) ??
+    pinsAlong(type, 0, vertical) ??
+    pinsAlong(type, 90, vertical)
+  );
+}
+
+/** Terminals a wire can run through: a line dragged across wires puts one on each of them. */
+export function isThroughTerminal(type: string | null | undefined): boolean {
+  return !!type && !!fitTerminal(type, true);
+}
+
 /**
- * Placement of a terminal of `type` centred (along the wire) at `at` on segment `seg`,
- * moved along the segment so both pins stay on it. Null when the segment is too short.
+ * Placement of a terminal centred (along the wire) at `at` on segment `seg`, moved along the
+ * segment so both pins stay on it. Null when the segment is too short.
  */
-function placeOn(type: string, seg: WireSegment, at: number, grid: number): TerminalPlacement | null {
-  const def = SYMBOL_BY_TYPE[type];
-  const axis = throughAxis(def);
+function placeOn(fit: Through | null, seg: WireSegment, at: number, grid: number): TerminalPlacement | null {
+  if (!fit) return null;
   const vertical = seg.x1 === seg.x2;
-  if (!def || axis !== (vertical ? 'v' : 'h')) return null;
-  const [p1, p2] = def.pins;
+  const [p1, p2] = fit.pins;
   const lo1 = vertical ? Math.min(p1.y, p2.y) : Math.min(p1.x, p2.x);
   const span = vertical ? Math.abs(p2.y - p1.y) : Math.abs(p2.x - p1.x);
   const s1 = vertical ? Math.min(seg.y1, seg.y2) : Math.min(seg.x1, seg.x2);
@@ -93,7 +126,8 @@ function placeOn(type: string, seg: WireSegment, at: number, grid: number): Term
   const segStart = vertical ? seg.y1 : seg.x1;
   const centre = start + span / 2;
   return {
-    type,
+    type: fit.type,
+    rotation: fit.rotation,
     x,
     y,
     wireId: seg.wire.id,
@@ -103,27 +137,30 @@ function placeOn(type: string, seg: WireSegment, at: number, grid: number): Term
   };
 }
 
-/** A terminal dropped at (x, y): onto the nearest wire running its way, if one is close. */
+/**
+ * A terminal dropped at (x, y): onto the nearest wire running its way, if one is close.
+ * Dropped right on a wire running the other way, it turns to fit that one.
+ */
 export function snapTerminalToWire(
   type: string,
   point: { x: number; y: number },
   segments: WireSegment[],
   grid: number,
+  rotation = 0,
   reach = 24,
+  turnReach = 8,
 ): TerminalPlacement | null {
-  const axis = throughAxis(SYMBOL_BY_TYPE[type]);
-  if (!axis) return null;
   let best: TerminalPlacement | null = null;
-  let bestDist = reach;
+  let bestDist = Infinity;
   for (const seg of segments) {
     const vertical = seg.x1 === seg.x2;
-    if ((axis === 'v') !== vertical) continue;
+    const asPicked = pinsAlong(type, rotation, vertical);
     const across = vertical ? Math.abs(point.x - seg.x1) : Math.abs(point.y - seg.y1);
     const at = vertical ? point.y : point.x;
     const lo = vertical ? Math.min(seg.y1, seg.y2) : Math.min(seg.x1, seg.x2);
     const hi = vertical ? Math.max(seg.y1, seg.y2) : Math.max(seg.x1, seg.x2);
-    if (across >= bestDist || at < lo || at > hi) continue;
-    const p = placeOn(type, seg, at, grid);
+    if (across >= (asPicked ? reach : turnReach) || across >= bestDist || at < lo || at > hi) continue;
+    const p = placeOn(asPicked ?? fitTerminal(type, vertical, rotation), seg, at, grid);
     if (p) {
       best = p;
       bestDist = across;
@@ -133,37 +170,32 @@ export function snapTerminalToWire(
 }
 
 /**
- * One terminal on every wire the line (x1,y1)-(x2,y2) crosses, in the order the line was
- * drawn (so they are numbered 1, 2, 3 … in that order). Vertical wires get `vType`,
- * horizontal ones `hType`.
+ * One terminal of `type` on every wire the line (x1,y1)-(x2,y2) crosses, in the order the
+ * line was drawn (so they are numbered 1, 2, 3 … in that order), each turned to its wire.
+ * Wires running nearly along the line are not cut: an unsteady hand is not a crossing.
  */
 export function terminalsAcross(
   line: { x1: number; y1: number; x2: number; y2: number },
   segments: WireSegment[],
   grid: number,
-  vType = 'terminal',
-  hType = 'terminal_h',
+  type = 'terminal',
+  rotation = 0,
 ): TerminalPlacement[] {
   const hits: { t: number; p: TerminalPlacement }[] = [];
   const dx = line.x2 - line.x1;
   const dy = line.y2 - line.y1;
+  const onVertical = Math.abs(dx) > 0.35 * Math.abs(dy) ? fitTerminal(type, true, rotation) : null;
+  const onHorizontal = Math.abs(dy) > 0.35 * Math.abs(dx) ? fitTerminal(type, false, rotation) : null;
   for (const seg of segments) {
     const vertical = seg.x1 === seg.x2;
-    let t: number;
-    let at: number;
-    if (vertical) {
-      if (dx === 0) continue;
-      t = (seg.x1 - line.x1) / dx;
-      at = line.y1 + t * dy;
-      if (at < Math.min(seg.y1, seg.y2) || at > Math.max(seg.y1, seg.y2)) continue;
-    } else {
-      if (dy === 0) continue;
-      t = (seg.y1 - line.y1) / dy;
-      at = line.x1 + t * dx;
-      if (at < Math.min(seg.x1, seg.x2) || at > Math.max(seg.x1, seg.x2)) continue;
-    }
+    const fit = vertical ? onVertical : onHorizontal;
+    if (!fit) continue;
+    const t = vertical ? (seg.x1 - line.x1) / dx : (seg.y1 - line.y1) / dy;
     if (t < 0 || t > 1) continue;
-    const p = placeOn(vertical ? vType : hType, seg, at, grid);
+    const at = vertical ? line.y1 + t * dy : line.x1 + t * dx;
+    const [a, b] = vertical ? [seg.y1, seg.y2] : [seg.x1, seg.x2];
+    if (at < Math.min(a, b) || at > Math.max(a, b)) continue;
+    const p = placeOn(fit, seg, at, grid);
     if (p) hits.push({ t, p });
   }
   hits.sort((a, b) => a.t - b.t);
@@ -228,4 +260,56 @@ export function stripTagsToHide(symbols: SymbolInstance[], gap = 100): Set<strin
   chains((s) => `${s.tag.trim()}|y${Math.round(centre(s).y)}`, (s) => centre(s).x);
   chains((s) => `${s.tag.trim()}|x${Math.round(centre(s).x)}`, (s) => centre(s).y);
   return hide;
+}
+
+const isTerminal = (s: SymbolInstance) => !!SYMBOL_BY_TYPE[s.type]?.autoNumberSpec;
+
+function centreOf(s: SymbolInstance) {
+  const d = defOf(s);
+  return { x: s.x + (d?.width ?? 0) / 2, y: s.y + (d?.height ?? 0) / 2 };
+}
+
+/** What a terminal number counts in: its strip (-X1), or the device (black box) it sits in. */
+function stripOf(symbols: SymbolInstance[], s: SymbolInstance): string {
+  const box = boxOf(symbols, s);
+  return box ? `box:${box.id}` : s.tag.trim();
+}
+
+/** Terminals in reading order: along the longer side of the group, left → right or top → bottom. */
+function inOrder(terms: SymbolInstance[]): SymbolInstance[] {
+  const at = new Map(terms.map((s) => [s.id, centreOf(s)]));
+  const span = (k: 'x' | 'y') => Math.max(...terms.map((s) => at.get(s.id)![k])) - Math.min(...terms.map((s) => at.get(s.id)![k]));
+  const [main, other] = span('y') > span('x') ? (['y', 'x'] as const) : (['x', 'y'] as const);
+  return [...terms].sort((a, b) => at.get(a.id)![main] - at.get(b.id)![main] || at.get(a.id)![other] - at.get(b.id)![other]);
+}
+
+/**
+ * Terminals of the same strip on the same row ('row') or column ('col') of the page as `sym`,
+ * itself included, in reading order. Kinds of different height dropped with one line sit up
+ * to half a grid step apart, so that much still counts as one row.
+ */
+export function terminalsInLine(symbols: SymbolInstance[], sym: SymbolInstance, dir: 'row' | 'col', tolerance = 10): SymbolInstance[] {
+  if (!isTerminal(sym)) return [];
+  const strip = stripOf(symbols, sym);
+  const across = dir === 'row' ? 'y' : 'x';
+  const at = centreOf(sym)[across];
+  return inOrder(
+    symbols.filter((s) => isTerminal(s) && Math.abs(centreOf(s)[across] - at) <= tolerance && stripOf(symbols, s) === strip),
+  );
+}
+
+/** The picked symbols in reading order when they are all terminals of one strip, else []. */
+export function terminalsOfOneStrip(symbols: SymbolInstance[], ids: string[]): SymbolInstance[] {
+  const picked = new Set(ids);
+  const terms = symbols.filter((s) => picked.has(s.id));
+  if (!terms.length || !terms.every(isTerminal)) return [];
+  const strip = stripOf(symbols, terms[0]);
+  return terms.every((s) => stripOf(symbols, s) === strip) ? inOrder(terms) : [];
+}
+
+/** "1, 2, 3" → ["1", "2", "3"]; also takes ";" or, with neither, spaces. "1,,3" leaves the second empty. */
+export function splitNumbers(text: string): string[] {
+  const t = text.trim();
+  if (!t) return [];
+  return (/[,;]/.test(t) ? t.replace(/[,;]$/, '').split(/[,;]/) : t.split(/\s+/)).map((p) => p.trim());
 }

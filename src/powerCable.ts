@@ -22,6 +22,9 @@ type Role = 'breaker' | 'contactor' | 'thermal' | 'vfd' | 'soft';
 
 const ROLE: Record<string, Role> = {
   mccb: 'breaker',
+  mccb_2p: 'breaker',
+  mccb_4p: 'breaker',
+  mcb_4p: 'breaker',
   mcb_3p: 'breaker',
   mcb_2p: 'breaker',
   mcb_1p: 'breaker',
@@ -88,10 +91,33 @@ export function parseAmps(spec: string): number | null {
   return gv ? num(gv[1]) : null;
 }
 
-const thermalMax = (s: string) => {
+export const thermalMax = (s: string) => {
   const m = /([\d.]+)\s*-\s*([\d.]+)/.exec(s);
   return m ? Number(m[2]) : null;
 };
+
+/** Setting range of an overload relay: "9-13A" → 9…13; null when the text has no range. */
+export function thermalRange(spec: string): { min: number; max: number } | null {
+  const m = /(\d+(?:[.,]\d+)?)\s*[-÷~]\s*(\d+(?:[.,]\d+)?)\s*A\b/i.exec(spec);
+  return m ? { min: num(m[1]), max: num(m[2]) } : null;
+}
+
+/** Rated current (A) of 4-pole motors at 400 V by kW (IEC 60947-4-1, annex G). */
+const MOTOR_AMPS: [kw: number, a: number][] = [
+  [0.06, 0.2], [0.09, 0.3], [0.12, 0.44], [0.18, 0.6], [0.25, 0.85], [0.37, 1.1], [0.55, 1.5], [0.75, 1.9], [1.1, 2.7],
+  [1.5, 3.6], [2.2, 4.9], [3, 6.5], [4, 8.5], [5.5, 11.5], [7.5, 15.5], [11, 22], [15, 29], [18.5, 35], [22, 41], [30, 55],
+  [37, 66], [45, 80], [55, 97], [75, 132], [90, 160], [110, 195], [132, 230], [160, 280], [200, 350], [250, 430],
+];
+
+/** Current of a motor between two powers of the list; above it, in proportion to the power. */
+export function motorAmps(kw: number): number {
+  const i = MOTOR_AMPS.findIndex(([k]) => k >= kw);
+  if (i < 0) return (430 / 250) * kw;
+  const [k1, a1] = MOTOR_AMPS[i];
+  if (i === 0) return (a1 / k1) * kw;
+  const [k0, a0] = MOTOR_AMPS[i - 1];
+  return a0 + ((a1 - a0) * (kw - k0)) / (k1 - k0);
+}
 
 // ---------------------------------------------------------------------------
 // Tracing power circuits
@@ -108,6 +134,8 @@ export interface CircuitDevice {
   role: Role;
   sheetId: string;
   sym: SymbolInstance;
+  /** This breaker feeds more than one motor. */
+  shared?: boolean;
 }
 
 export interface PowerCircuit {
@@ -116,6 +144,8 @@ export interface PowerCircuit {
   sheetName: string;
   devices: CircuitDevice[];
   wires: WireRef[];
+  /** Earth wires of its drives: sized with the circuit, not part of its phases. */
+  peWires: WireRef[];
 }
 
 /** Every 3-phase motor of the project with the devices and wires of its power circuit. */
@@ -224,9 +254,15 @@ export function tracePowerCircuits(project: Project): PowerCircuit[] {
         sheetName: sh.name,
         devices: [...devices.values()],
         wires: [...wires.values()],
+        peWires: [...wireEnds.values()]
+          .filter((w) => w.ends.some((e) => e.pinId === 'pe' && devices.has(`${e.sheetId}:${e.sym.id}`)) && !wires.has(`${w.sheetId}:${w.wireId}`))
+          .map((w) => ({ sheetId: w.sheetId, wireId: w.wireId, field: false })),
       });
     }
   }
+  const feeds = new Map<string, number>();
+  for (const d of circuits.flatMap((c) => c.devices)) feeds.set(d.sym.id, (feeds.get(d.sym.id) ?? 0) + 1);
+  for (const d of circuits.flatMap((c) => c.devices)) if (d.role === 'breaker' && feeds.get(d.sym.id)! > 1) d.shared = true;
   return circuits;
 }
 
@@ -254,6 +290,10 @@ export interface CableResult {
   /** The table row for the motor power (reference devices), when the motor has one. */
   motorRow: MotorRow | null;
   warnings: string[];
+  /** The warnings about a wrong choice (rating too small / too big, out of the table): also in the design check. */
+  faults: string[];
+  /** A rating is above the selection table: no cable is chosen, the user types it. */
+  overTable: boolean;
 }
 
 /** "3x6+1x4" → phase "1x6", PE "1x4"; "2x(3x120+1x95)" → "2x(1x120)", "2x(1x95)"; "4x1.5" → "1x1.5". */
@@ -271,44 +311,79 @@ export function splitCable(cable: string): { core: string; pe: string } {
 export function sizeCircuit(c: PowerCircuit, mode: StartMode, brand: Brand): CableResult {
   const table = MOTOR_TABLES[mode === 'yd' ? 'yd' : 'direct'][brand];
   const warnings: string[] = [];
+  const faults: string[] = [];
+  const fault = (text: string) => {
+    faults.push(text);
+    warnings.push(text);
+  };
+  let overTable = false;
   const candidates: { idx: number; basis: string }[] = [];
-  const byKw = (kw: number) => {
-    const i = table.findIndex((r) => r.kw >= kw - 1e-9);
-    if (i < 0) warnings.push(`${kw}kW vượt bảng (lớn nhất ${table[table.length - 1].kw}kW)`);
-    return i < 0 ? table.length - 1 : i;
+  /** Take the table row of a rating; above the table nothing is chosen, it is only reported. */
+  const byKw = (kw: number, what: string) => {
+    const idx = table.findIndex((r) => r.kw >= kw - 1e-9);
+    if (idx >= 0) candidates.push({ idx, basis: `${what} ${kw}kW` });
+    else {
+      overTable = true;
+      fault(`${what} ${kw}kW vượt bảng chọn (lớn nhất ${table[table.length - 1].kw}kW): chưa chọn cáp, hãy tính riêng và gõ tay`);
+    }
+    return idx;
   };
-  const byAmps = (a: number, pick: (r: MotorRow) => number | null) => {
-    const i = table.findIndex((r) => (pick(r) ?? 0) >= a - 1e-9);
-    return i < 0 ? table.length - 1 : i;
-  };
+  const byAmps = (a: number, pick: (r: MotorRow) => number) => table.findIndex((r) => pick(r) >= a - 1e-9);
+  const largest = (pick: (r: MotorRow) => number) => Math.max(...table.map(pick));
+  const contactorAmps = (r: MotorRow) => Math.max(r.contactorA, parseAmps(r.contactor) ?? 0);
 
   const motorKw = parseKw(c.motor.spec);
-  const motorIdx = motorKw !== null ? byKw(motorKw) : -1;
+  const motorIdx = motorKw !== null ? byKw(motorKw, `Động cơ ${c.motor.tag}`) : -1;
   const motorRow = motorIdx >= 0 ? table[motorIdx] : null;
-  if (motorKw !== null) candidates.push({ idx: motorIdx, basis: `Động cơ ${c.motor.tag} ${motorKw}kW` });
-  else warnings.push(`Động cơ ${c.motor.tag || '(chưa tên)'} chưa ghi công suất (vd "7.5kW")`);
+  if (motorKw === null) warnings.push(`Động cơ ${c.motor.tag || '(chưa tên)'} chưa ghi công suất (vd "7.5kW")`);
+
+  const drives = c.devices.filter((d) => d.role === 'vfd' || d.role === 'soft');
+  for (const d of drives) {
+    const kw = parseKw(d.sym.spec);
+    if (kw === null) continue;
+    const what = `${d.role === 'vfd' ? 'Biến tần' : 'Khởi động mềm'} ${d.sym.tag || '?'}`;
+    byKw(kw, what);
+    if (motorKw !== null && kw < motorKw) fault(`${what} ${kw}kW nhỏ hơn động cơ ${motorKw}kW`);
+  }
+  /** The row the breaker is compared with: the motor, or a drive bigger than the motor. */
+  const loadRow = candidates.length ? table[Math.max(...candidates.map((x) => x.idx))] : null;
 
   for (const d of c.devices) {
     const name = `${d.sym.tag || '?'}`;
-    if (d.role === 'vfd' || d.role === 'soft') {
-      const kw = parseKw(d.sym.spec);
-      const what = d.role === 'vfd' ? 'Biến tần' : 'Khởi động mềm';
-      if (kw === null) continue;
-      candidates.push({ idx: byKw(kw), basis: `${what} ${name} ${kw}kW` });
-      if (motorKw !== null && kw < motorKw) warnings.push(`${what} ${name} ${kw}kW nhỏ hơn động cơ ${motorKw}kW`);
-      continue;
-    }
+    if (d.role === 'vfd' || d.role === 'soft') continue;
     const a = parseAmps(d.sym.spec);
     if (a === null) continue;
     if (d.role === 'breaker') {
-      candidates.push({ idx: byAmps(a, (r) => r.breakerA), basis: `Át ${name} ${a}A` });
-      if (motorRow && a < motorRow.breakerA) warnings.push(`Át ${name} ${a}A nhỏ hơn bảng (${motorRow.breakerA}A ${motorRow.breaker})`);
+      const idx = byAmps(a, (r) => r.breakerA);
+      if (idx >= 0) candidates.push({ idx, basis: `Át ${name} ${a}A` });
+      else {
+        overTable = true;
+        fault(`Át ${name} ${a}A vượt bảng chọn (lớn nhất ${largest((r) => r.breakerA)}A): chưa chọn cáp, hãy kiểm tra dòng át hoặc gõ cáp bằng tay`);
+      }
+      if (motorRow && a < motorRow.breakerA) fault(`Át ${name} ${a}A nhỏ hơn bảng (${motorRow.breakerA}A ${motorRow.breaker})`);
+      // A small motor on a 16 A breaker is usual; one breaker for several motors is bigger by design.
+      else if (motorRow && loadRow && !d.shared && a > Math.max(16, 2 * loadRow.breakerA))
+        fault(`Át ${name} ${a}A quá lớn so với động cơ ${motorKw}kW (bảng: ${loadRow.breakerA}A ${loadRow.breaker})`);
     } else if (d.role === 'contactor' && mode !== 'vfd' && mode !== 'soft') {
-      candidates.push({ idx: byAmps(a, (r) => r.contactorA || null), basis: `Khởi ${name} ${a}A` });
+      const idx = byAmps(a, contactorAmps);
+      if (idx >= 0) candidates.push({ idx, basis: `Khởi ${name} ${a}A` });
+      else if (!motorRow) {
+        overTable = true;
+        fault(`Khởi ${name} ${a}A vượt bảng chọn (lớn nhất ${largest(contactorAmps)}A): chưa chọn cáp, hãy gõ tay`);
+      } else if (motorRow.contactorA) fault(`Khởi ${name} ${a}A vượt bảng chọn (lớn nhất ${largest(contactorAmps)}A): cáp không tính theo khởi này`);
       if (motorRow && motorRow.contactorA && a < motorRow.contactorA)
-        warnings.push(`Khởi ${name} ${a}A nhỏ hơn bảng (${motorRow.contactorA}A ${motorRow.contactor})`);
+        fault(`Khởi ${name} ${a}A nhỏ hơn bảng (${motorRow.contactorA}A ${motorRow.contactor})`);
     } else if (d.role === 'thermal' && mode !== 'vfd' && mode !== 'soft') {
-      candidates.push({ idx: byAmps(a, (r) => thermalMax(r.thermal)), basis: `Rơ le nhiệt ${name} ${a}A` });
+      const tableMax = (r: MotorRow) => thermalMax(r.thermal) ?? 0;
+      const idx = byAmps(a, tableMax);
+      if (idx >= 0) candidates.push({ idx, basis: `Rơ le nhiệt ${name} ${a}A` });
+      else if (!motorRow) {
+        // Big motors have no relay range in the table: without the motor power nothing can be chosen.
+        overTable = true;
+        fault(`Rơ le nhiệt ${name} ${a}A vượt bảng chọn (lớn nhất ${largest(tableMax)}A): chưa chọn cáp, hãy ghi công suất động cơ`);
+      }
+      const wrong = motorKw !== null && thermalProblem(d.sym.spec, a, motorKw, mode, motorRow);
+      if (wrong) fault(`Rơ le nhiệt ${name} ${wrong}`);
     }
   }
   if (mode === 'vfd' || mode === 'soft') {
@@ -319,8 +394,9 @@ export function sizeCircuit(c: PowerCircuit, mode: StartMode, brand: Brand): Cab
   }
   if (!c.devices.some((d) => d.role === 'breaker')) warnings.push('Không tìm thấy át/cầu chì cấp cho động cơ');
 
-  if (candidates.length === 0) {
-    return { row: null, basis: 'Chưa có công suất / dòng định mức', fieldCable: '', coreCable: '', peCable: '', motorRow, warnings };
+  if (overTable || candidates.length === 0) {
+    const basis = overTable ? 'Vượt bảng chọn thiết bị' : 'Chưa có công suất / dòng định mức';
+    return { row: null, basis, fieldCable: '', coreCable: '', peCable: '', motorRow, warnings, faults, overTable };
   }
   const best = candidates.reduce((a, b) => (b.idx > a.idx ? b : a));
   const row = table[best.idx];
@@ -333,7 +409,41 @@ export function sizeCircuit(c: PowerCircuit, mode: StartMode, brand: Brand): Cab
     peCable: `${pe}mm2`,
     motorRow,
     warnings,
+    faults,
+    overTable,
   };
+}
+
+/**
+ * Why an overload relay cannot protect the motor, or '' when it can. The motor current is
+ * the usual one for its power, or the nearest the table's own relay range allows (small
+ * motors differ); star-delta: the relay may carry the phase current (58 %) or the line current.
+ */
+function thermalProblem(spec: string, max: number, kw: number, mode: StartMode, row: MotorRow | null): string {
+  const line = motorAmps(kw);
+  const amps = mode === 'yd' ? line / Math.sqrt(3) : line;
+  const t = row && thermalRange(`${row.thermal}A`);
+  const near = t ? Math.min(t.max, Math.max(t.min, amps)) : amps;
+  const low = Math.min(amps, near);
+  const high = mode === 'yd' ? line : Math.max(amps, near);
+  const about = `động cơ ${kw}kW chạy khoảng ${Math.round(amps * 10) / 10}A${mode === 'yd' ? ' mỗi pha' : ''}`;
+  const hint = t ? `, bảng: ${row.thermal}A` : '';
+  const range = thermalRange(spec);
+  const text = range ? `${range.min}-${range.max}A` : `${max}A`;
+  if (max < low) return `${text} quá nhỏ: ${about}${hint}`;
+  // 15 %: motors of one power differ that much, and take a little more at 380 V.
+  if (range && range.min > high * 1.15) return `${text} quá lớn, không bảo vệ được quá tải: ${about}${hint}`;
+  return '';
+}
+
+/** Written on the motor cable / the panel wires of a circuit above the selection table, in place of a wrong size. */
+export const NO_CABLE = 'chưa chọn cỡ cáp (vượt bảng)';
+export const NO_WIRE = 'chưa chọn cỡ dây (vượt bảng)';
+
+/** A wire of the circuit still waits for a cable typed by hand. */
+export function hasNoCable(project: Project, c: PowerCircuit): boolean {
+  const own = new Set([...c.wires, ...c.peWires].map((w) => `${w.sheetId}:${w.wireId}`));
+  return project.schematicSheets.some((sh) => sh.wires.some((w) => (w.cableType === NO_CABLE || w.cableType === NO_WIRE) && own.has(`${sh.id}:${w.id}`)));
 }
 
 /** Cable of a wire that is in no power circuit (control wiring). */
@@ -367,11 +477,15 @@ export function sizeProject(project: Project): { c: PowerCircuit; mode: StartMod
 export function applyPowerCables(project: Project): Project {
   const best = new Map<string, { kw: number; cable: string }>();
   for (const { c, r } of sizeProject(project)) {
-    if (!r.row) continue;
-    for (const w of c.wires) {
+    if (!r.row && !r.overTable) continue;
+    // Above the table: the wires say that no cable was chosen, never a smaller one.
+    const kw = r.row?.kw ?? Infinity;
+    const put = (w: WireRef, cable: string) => {
       const key = `${w.sheetId}:${w.wireId}`;
-      if ((best.get(key)?.kw ?? -1) < r.row.kw) best.set(key, { kw: r.row.kw, cable: w.field ? r.fieldCable : r.coreCable });
-    }
+      if ((best.get(key)?.kw ?? -1) < kw) best.set(key, { kw, cable });
+    };
+    for (const w of c.wires) put(w, r.row ? (w.field ? r.fieldCable : r.coreCable) : w.field ? NO_CABLE : NO_WIRE);
+    for (const w of c.peWires) put(w, r.row ? r.peCable : NO_WIRE);
   }
   let changed = false;
   const sheets = project.schematicSheets.map((sh) => {

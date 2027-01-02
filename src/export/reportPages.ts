@@ -1,6 +1,7 @@
 import type { PanelDim, Project } from '../types';
 import { dimGeometry, dimText } from '../panelDims';
 import type { CableRow, TerminalStrip } from '../reports';
+import { placesText, terminalText, type PowerLugs } from '../lugs';
 
 // Report pages of the PDF (cover, table of contents, terminal diagram, cable list), drawn on a
 // canvas: jsPDF's built-in fonts cannot write Vietnamese, the browser's fonts can.
@@ -378,6 +379,37 @@ export function cableSection(rows: CableRow[]): TableSection {
     ],
     rows: rows.map((r) => [r.tag, r.type, r.from, r.to, String(r.cores), r.wireNumbers.join(', '), r.conductors.join('; '), r.pages.join(', '), r.length ? String(r.length).replace('.', ',') : '']),
   };
+}
+
+/** Lugs of the power circuits: what to buy, and the terminals they were chosen for. */
+export function lugSections(lugs: PowerLugs, sparePct: number): TableSection[] {
+  if (!lugs.rows.length) return [];
+  return [
+    {
+      heading: 'BẢNG ĐẦU COS MẠCH ĐỘNG LỰC',
+      columns: [
+        { title: 'Loại', width: 28, align: 'center' },
+        { title: 'Tên', width: 112 },
+        { title: 'Dây (mm²)', width: 22, align: 'center' },
+        { title: 'Cần (cái)', width: 22, align: 'center' },
+        { title: `Đặt mua (+${sparePct}%)`, width: 34, align: 'center' },
+        { title: 'Dùng ở (số đầu)', width: 0 },
+      ],
+      rows: lugs.rows.map((r) => [r.code, r.name, String(r.mm2).replace('.', ','), String(r.qty), String(r.order), placesText(r)]),
+    },
+    {
+      heading: 'CỰC ĐẤU THIẾT BỊ ĐỘNG LỰC',
+      columns: [
+        { title: 'Thiết bị', width: 42 },
+        { title: 'Mã / thông số', width: 56 },
+        { title: 'Ký hiệu', width: 62 },
+        { title: 'Cực đấu', width: 62 },
+        { title: 'Đầu cos', width: 46 },
+        { title: 'Căn cứ', width: 0 },
+      ],
+      rows: lugs.terminals.map((t) => [t.device + (t.pe ? ' (cực PE)' : ''), t.model, t.tags.join(', '), terminalText(t.terminal), t.lugs.join(', '), (t.terminal.assumed ? 'Giả định. ' : '') + t.terminal.source]),
+    },
+  ];
 }
 
 // ---------------------------------------------------------------- panel layout page

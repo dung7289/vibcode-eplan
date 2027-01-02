@@ -4,7 +4,11 @@ import { plcAddress, type PlcStarts } from './plcAddress';
 import { plcChannel, plcIo } from './import/partImport';
 import { getMeta, setMeta } from './persistence/projectDb';
 import { DEVICE_BY_TYPE } from './data/deviceLibrary';
-import { s71200Parts } from './data/s71200Parts';
+import { breakerType, builtinParts } from './data/builtinParts';
+import { driveInfo, type DriveInfo } from './data/drives';
+import { idecRelay } from './data/idecParts';
+import { lsDevice, type LsDevice } from './data/lsParts';
+import { omronSupply, supplySpec, supplyType } from './data/omronParts';
 
 /**
  * Manufacturer parts library (EPLAN "Artikelverwaltung"), in two places:
@@ -60,9 +64,6 @@ export function graphicBadge(g: PartGraphic | undefined): string {
   if (!g) return 'Khối';
   return g.src === 'builtin' ? 'Có sẵn' : g.src.toUpperCase();
 }
-
-/** Ready-made parts that come with the app: Siemens S7-1200. */
-export const builtinParts = s71200Parts;
 
 let builtinKeys: Map<string, LibraryPart> | null = null;
 export function builtinPart(key: string | undefined): LibraryPart | undefined {
@@ -169,9 +170,55 @@ function pointRows(conns: PartConnection[]): { edge: 'top' | 'bottom'; conns: Pa
   ].filter((r) => r.conns.length);
 }
 
+/** The contacts of an LS contactor or a relay, by the maker's numbers. */
+const auxOf = (d: Pick<LsDevice, 'no' | 'nc'>): SymbolInstance['auxContacts'] => ({ no: d.no.length, nc: d.nc.length, pairs: { no: d.no, nc: d.nc } });
+
+/** What a symbol takes over from the ready-made part given to it: its rating, a coil its auxiliary contacts. */
+export function partPatch(part: LibraryPart | undefined, type: string): Partial<SymbolInstance> {
+  const drive = driveInfo(part?.key);
+  if (drive) return type === 'vfd' ? { spec: drive.spec } : type.startsWith('vfd_') ? { spec: drive.name } : {};
+  const supply = omronSupply(part?.key);
+  if (supply) return type.startsWith('power_supply') ? { spec: supplySpec(supply, type) } : {};
+  const relay = idecRelay(part?.key);
+  if (relay) return type === 'relay_coil' ? { spec: relay.spec, auxContacts: auxOf(relay) } : {};
+  const d = lsDevice(part?.key);
+  if (!d) return {};
+  if (type === 'contactor_coil') return d.kind === 'contactor' ? { auxContacts: auxOf(d) } : {};
+  const main = d.kind === 'contactor' ? 'contactor_3p' : d.kind === 'thermal' ? 'thermal_relay' : breakerType(d.kind, d.poles);
+  return type === main ? { spec: d.spec } : {};
+}
+
+/** `sym` as part `part` (undefined: none); the contact numbers of the part it was before go. */
+export function givePart(sym: SymbolInstance, part: LibraryPart | undefined): SymbolInstance {
+  const next = { ...sym, part: part?.key };
+  if (next.auxContacts?.pairs) delete next.auxContacts;
+  return { ...next, ...partPatch(part, sym.type) };
+}
+
 /**
- * Diagram symbols of a part with connection points: a black box with one device
- * connection point per point, as EPLAN draws a PLC card: points 8 mm apart on the edge they
+ * LS switchgear has symbols of its own: a breaker by its poles; a contactor its main contacts
+ * and, right of them, its coil; an overload relay its heaters and its 95-96 contact. Pole 1 is
+ * on the same line for all of them, so that parts dropped below each other connect pole to
+ * pole; the 95-96 contact stays clear of the line of the coil.
+ */
+function lsSymbols(part: LibraryPart, d: LsDevice, x: number, y: number, tag: string): Omit<SymbolInstance, 'id'>[] {
+  const symbol = (type: string, dx = 0, dy = 0, spec = '') => ({ type, x: x + dx, y: y + dy, rotation: 0, tag, spec, part: part.key, ...partPatch(part, type) });
+  if (d.kind === 'contactor') return [symbol('contactor_3p'), symbol('contactor_coil', 6 * G, G, '220VAC')];
+  if (d.kind === 'thermal') return [symbol('thermal_relay'), symbol('thermal_nc', 9 * G, G)];
+  return [symbol(breakerType(d.kind, d.poles), -G)];
+}
+
+/**
+ * A drive: its power terminals, and beside them its control terminals under the same tag, clear
+ * of the lines of the coil and of the 95-96 contact of switchgear above it.
+ */
+function driveSymbols(part: LibraryPart, d: DriveInfo, x: number, y: number, tag: string): Omit<SymbolInstance, 'id'>[] {
+  return ['vfd', d.control].map((type, i) => ({ type, x: x + i * 12 * G, y, rotation: 0, tag, spec: '', part: part.key, ...partPatch(part, type) }));
+}
+
+/**
+ * Diagram symbols of a part: LS switchgear, drives, supplies and relays (the coil) by their own
+ * symbols, anything else by its connection points: a black box with one device connection point per point, as EPLAN draws a PLC card: points 8 mm apart on the edge they
  * are on on the real device, the point's number right of it, its PLC address below that
  * (from `starts`, the card's first byte of each kind), its description written up along the
  * point. A gap separates the plugs; the plug name is kept in the point's properties.
@@ -183,6 +230,13 @@ export function partSymbols(
   tag: string,
   starts?: PlcStarts,
 ): Omit<SymbolInstance, 'id'>[] {
+  const ls = lsDevice(part.key);
+  if (ls) return lsSymbols(part, ls, x, y, tag);
+  const drive = driveInfo(part.key);
+  if (drive) return driveSymbols(part, drive, x, y, tag);
+  const supply = omronSupply(part.key);
+  const own = supply ? supplyType(supply) : idecRelay(part.key) && 'relay_coil';
+  if (own) return [{ type: own, x, y, rotation: 0, tag, spec: '', part: part.key, ...partPatch(part, own) }];
   const conns: PartConnection[] = part.connections.length
     ? part.connections
         // Parts imported before PLC kinds were read: from their description now ("n.c." left out).

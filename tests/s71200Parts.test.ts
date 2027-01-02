@@ -3,7 +3,7 @@ import { boardPlaces, S7_MODULES, s7Module, s71200Parts } from '../src/data/s712
 import { findPart, partSymbols, withProjectPart } from '../src/partLibrary';
 import { boardSpot, withBoards } from '../src/s7Boards';
 import { arrangeOnDin } from '../src/panelArrange';
-import { textWidth } from '../src/data/s71200Fronts';
+import { textWidth } from '../src/data/frontDraw';
 import { checkProject } from '../src/reports';
 import type { DeviceInstance, LibraryPart, PanelSheet, Project } from '../src/types';
 

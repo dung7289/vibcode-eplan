@@ -1,9 +1,13 @@
 import { useMemo } from 'react';
 import { useStore } from '../store';
-import { builtinParts, findPart, useGlobalParts } from '../partLibrary';
+import { cataloguesFor } from '../data/builtinParts';
+import { findPart, useGlobalParts } from '../partLibrary';
 
-/** "Mã vật tư hãng" field: give the selected device a part of the project / global library. */
-export function PartPicker({ value, onChange }: { value: string | undefined; onChange: (key: string | undefined) => void }) {
+/**
+ * "Mã vật tư hãng" field: give the selected device a part of the project / global library or a
+ * ready-made one for its `type` (diagram symbol; with `layout` a layout kind).
+ */
+export function PartPicker({ type, layout, value, onChange }: { type: string; layout?: boolean; value: string | undefined; onChange: (key: string | undefined) => void }) {
   const project = useStore((s) => s.project);
   const globalParts = useGlobalParts((s) => s.parts);
   const options = useMemo(() => {
@@ -11,8 +15,11 @@ export function PartPicker({ value, onChange }: { value: string | undefined; onC
     const keys = new Set(own.map((p) => p.key));
     const global = globalParts.filter((p) => !keys.has(p.key));
     for (const p of global) keys.add(p.key);
-    return { own, global, builtin: builtinParts().filter((p) => !keys.has(p.key)) };
-  }, [project.partLibrary, globalParts]);
+    const builtin = cataloguesFor(type, layout).flatMap((c) =>
+      c.groups.map((g) => ({ label: `${c.title} › ${g.name}`, parts: g.parts.filter((p) => !keys.has(p.key)) })).filter((g) => g.parts.length),
+    );
+    return { own, global, builtin };
+  }, [project.partLibrary, globalParts, type, layout]);
   const part = findPart(project, value);
 
   return (
@@ -39,13 +46,15 @@ export function PartPicker({ value, onChange }: { value: string | undefined; onC
             ))}
           </optgroup>
         )}
-        <optgroup label="Có sẵn: Siemens S7-1200">
-          {options.builtin.map((p) => (
-            <option key={p.key} value={p.key}>
-              {p.manufacturer} {p.orderNr} · {p.description}
-            </option>
-          ))}
-        </optgroup>
+        {options.builtin.map((g) => (
+          <optgroup key={g.label} label={g.label}>
+            {g.parts.map((p) => (
+              <option key={p.key} value={p.key}>
+                {p.manufacturer} {p.orderNr} · {p.description}
+              </option>
+            ))}
+          </optgroup>
+        ))}
       </select>
       {part && (
         <div className="part-dim">

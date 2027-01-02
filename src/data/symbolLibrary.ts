@@ -183,6 +183,7 @@ function surgeArrester(poles: number): SymbolDef {
 /**
  * Box device (relay module, meter, VFD control terminals…): pins along the top and bottom
  * on 20 px stubs, a short mark in the top-left corner and the spec written inside.
+ * An empty name leaves a place free, to make room for a designation of four wide letters.
  */
 function box(o: {
   type: string;
@@ -197,20 +198,23 @@ function box(o: {
 }): SymbolDef {
   const width = (Math.max(o.top.length, o.bottom.length) + 1) * G;
   const height = 5 * G;
-  const pins: Pin[] = [
-    ...o.top.map((label, i) => ({ id: `t${i + 1}`, x: (i + 1) * G, y: 0, label })),
-    ...o.bottom.map((label, i) => ({ id: `b${i + 1}`, x: (i + 1) * G, y: height, label })),
-  ];
+  const row = (names: string[], side: string, y: number): Pin[] =>
+    names
+      .map((label, i) => ({ label, x: (i + 1) * G }))
+      .filter((p) => p.label)
+      .map((p, i) => ({ id: `${side}${i + 1}`, x: p.x, y, label: p.label }));
+  const top = row(o.top, 't', 0);
+  const bottom = row(o.bottom, 'b', height);
   return {
     type: o.type,
     label: o.label,
     category: o.category,
     width,
     height,
-    pins,
+    pins: [...top, ...bottom],
     draw: [
-      ...o.top.map((_, i) => line((i + 1) * G, 0, (i + 1) * G, G)),
-      ...o.bottom.map((_, i) => line((i + 1) * G, height - G, (i + 1) * G, height)),
+      ...top.map((p) => line(p.x, 0, p.x, G)),
+      ...bottom.map((p) => line(p.x, height - G, p.x, height)),
       { kind: 'rect', x: 0, y: G, width, height: 3 * G },
       text(3, G + 2, o.corner, 8, { bold: true }),
       ...(o.extra ?? []),
@@ -628,6 +632,9 @@ export const SYMBOL_LIBRARY: SymbolDef[] = [
 
   // ---------------- Đóng cắt & bảo vệ ----------------
   breaker({ type: 'mccb', label: 'MCCB 3P', poles: 3, trip: true, defaultSpec: 'MCCB 3P 50A' }),
+  breaker({ type: 'mccb_2p', label: 'MCCB 2P', poles: 2, trip: true, defaultSpec: 'MCCB 2P 50A' }),
+  breaker({ type: 'mccb_4p', label: 'MCCB 4P', poles: 4, trip: true, defaultSpec: 'MCCB 4P 50A' }),
+  breaker({ type: 'mcb_4p', label: 'MCB 4P', poles: 4, trip: false, defaultSpec: 'MCB 4P 32A 6kA' }),
   breaker({ type: 'mcb_3p', label: 'MCB 3P', poles: 3, trip: false, defaultSpec: 'MCB 3P 10A 6kA' }),
   breaker({ type: 'mcb_2p', label: 'MCB 2P', poles: 2, trip: false, defaultSpec: 'MCB 2P 16A' }),
   breaker({ type: 'mcb_1p', label: 'MCB 1P', poles: 1, trip: false, defaultSpec: 'MCB 1P 6A' }),
@@ -1004,6 +1011,33 @@ export const SYMBOL_LIBRARY: SymbolDef[] = [
     defaultSpec: '220VAC/24VDC',
   },
   {
+    type: 'power_supply_3p',
+    label: 'Bộ nguồn AC/DC 3 pha',
+    category: 'Động cơ & nguồn',
+    width: 100,
+    height: 100,
+    pins: [
+      { id: 'l1', x: 20, y: 0, label: 'L1' },
+      { id: 'l2', x: 40, y: 0, label: 'L2' },
+      { id: 'l3', x: 60, y: 0, label: 'L3' },
+      { id: 'pe', x: 80, y: 0, label: 'PE' },
+      { id: 'vp', x: 20, y: 100, label: '+' },
+      { id: 'vn', x: 40, y: 100, label: '-' },
+    ],
+    draw: [
+      ...[20, 40, 60, 80].map((x) => line(x, 0, x, 24)),
+      { kind: 'rect', x: 0, y: 24, width: 100, height: 52 },
+      line(0, 76, 100, 24),
+      text(6, 26, '3~', 18),
+      line(68, 62, 88, 62),
+      { kind: 'line', points: [68, 67, 88, 67], dash: [3, 2] },
+      line(20, 76, 20, 100),
+      line(40, 76, 40, 100),
+    ],
+    tagPrefix: 'V',
+    defaultSpec: '380VAC/24VDC',
+  },
+  {
     type: 'current_transformer',
     label: 'Biến dòng (CT)',
     category: 'Động cơ & nguồn',
@@ -1139,6 +1173,106 @@ export const SYMBOL_LIBRARY: SymbolDef[] = [
     corner: 'VFD',
     tagPrefix: 'T',
     defaultSpec: 'G120C / ATV630',
+  }),
+  box({
+    type: 'vfd_ehvac',
+    label: 'Biến tần Fuji FRENIC-eHVAC - cổng điều khiển',
+    category: 'Động cơ & nguồn',
+    top: ['PLC', 'FWD', 'REV', 'X1', 'X2', 'X3', 'X4', 'X5', 'CM', '13', '12', 'C1', '11', 'FM1', 'FM2'],
+    bottom: ['30A', '30B', '30C', 'Y5A', 'Y5C', 'Y1', 'Y2', 'Y3', 'CMY', 'DX+', 'DX-', 'SD'],
+    corner: 'VFD',
+    tagPrefix: 'T',
+    defaultSpec: 'FRENIC-eHVAC',
+  }),
+  box({
+    type: 'vfd_ace',
+    label: 'Biến tần Fuji FRENIC-Ace E2 - cổng điều khiển',
+    category: 'Động cơ & nguồn',
+    top: ['PLC', 'EN1', 'EN2', 'FWD', 'REV', 'X1', 'X2', 'X3', 'X4', 'X5', 'CM', '13', '12', 'C1', '11', 'FM', 'FM2'],
+    bottom: ['30A', '30B', '30C', 'Y1', 'Y2', 'CMY', 'DX+', 'DX-', 'SD'],
+    corner: 'VFD',
+    tagPrefix: 'T',
+    defaultSpec: 'FRENIC-Ace E2',
+  }),
+  box({
+    type: 'vfd_ace_e3',
+    label: 'Biến tần Fuji FRENIC-Ace E3 - cổng điều khiển',
+    category: 'Động cơ & nguồn',
+    top: ['PLC', 'EN1', 'EN2', 'FWD', 'REV', 'X1', 'X2', 'X3', 'X4', 'X5', 'CM', '13', '12', 'C1', '11', 'FM1', 'FM2'],
+    bottom: ['30A', '30B', '30C', 'Y1', 'Y2', 'CMY', 'DX+', 'DX-', 'SD'],
+    corner: 'VFD',
+    tagPrefix: 'T',
+    defaultSpec: 'FRENIC-Ace E3',
+  }),
+  box({
+    type: 'vfd_gd20',
+    label: 'Biến tần INVT Goodrive20 - cổng điều khiển',
+    category: 'Động cơ & nguồn',
+    top: ['S1', 'S2', 'S3', 'S4', 'HDI', '', 'COM', '', '+24V', 'PW', '', '+10V', 'AI2', 'AI3', '', 'GND'],
+    bottom: ['RO1A', '', 'RO1B', '', 'RO1C', '', 'RO2A', '', 'RO2B', '', 'RO2C', 'Y1', 'AO1', 'AO2', '485+', '485-'],
+    corner: 'VFD',
+    tagPrefix: 'T',
+    defaultSpec: 'Goodrive20',
+  }),
+  box({
+    type: 'vfd_gd270',
+    label: 'Biến tần INVT Goodrive270 - cổng điều khiển',
+    category: 'Động cơ & nguồn',
+    top: ['S1', 'S2', 'S3', 'S4', '', 'HDIA', '', 'COM', '', '+24V', 'PW', '', '+10V', 'AI1', 'AI2', '', 'GND'],
+    bottom: ['RO1A', '', 'RO1B', '', 'RO1C', '', 'RO2A', '', 'RO2B', '', 'RO2C', 'AO0', 'AO1', '485+', '485-'],
+    corner: 'VFD',
+    tagPrefix: 'T',
+    defaultSpec: 'Goodrive270',
+  }),
+  box({
+    type: 'vfd_gd200a',
+    label: 'Biến tần INVT Goodrive200A - cổng điều khiển',
+    category: 'Động cơ & nguồn',
+    top: ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'HDI', '', 'COM', '', '+24V', 'PW', '', '+10V', 'AI2', 'AI3', '', 'GND'],
+    bottom: ['RO1A', '', 'RO1B', '', 'RO1C', '', 'RO2A', '', 'RO2B', '', 'RO2C', 'Y1', '', 'HDO', 'CME', 'AO1', 'AO2', '485+', '485-'],
+    corner: 'VFD',
+    tagPrefix: 'T',
+    defaultSpec: 'Goodrive200A',
+  }),
+  box({
+    type: 'vfd_atv630',
+    label: 'Biến tần Schneider Altivar Process ATV630 - cổng điều khiển',
+    category: 'Động cơ & nguồn',
+    top: ['P24', '0V', 'DI1', 'DI2', 'DI3', 'DI4', 'DI5', 'DI6', '24V', '', 'STOA', '', 'STOB', '10V', 'AI1', 'AI2', 'AI3', '', 'COM'],
+    bottom: ['R1A', 'R1B', 'R1C', 'R2A', 'R2C', 'R3A', 'R3C', 'AQ1', 'AQ2'],
+    corner: 'VFD',
+    tagPrefix: 'T',
+    defaultSpec: 'Altivar Process ATV630',
+  }),
+  box({
+    type: 'vfd_atv610',
+    label: 'Biến tần Schneider Easy Altivar ATV610 - cổng điều khiển',
+    category: 'Động cơ & nguồn',
+    top: ['P24', '0V', 'DI1', 'DI2', 'DI3', 'DI4', 'DI5', 'DI6', '+24', '10V', 'AI1', 'AI2', 'AI3', '', 'COM'],
+    bottom: ['R1A', 'R1B', 'R1C', 'R2A', 'R2C', 'R3A', 'R3C', 'AQ1', 'AQ2'],
+    corner: 'VFD',
+    tagPrefix: 'T',
+    defaultSpec: 'Easy Altivar ATV610',
+  }),
+  box({
+    type: 'vfd_atv212',
+    label: 'Biến tần Schneider Altivar ATV212 - cổng điều khiển',
+    category: 'Động cơ & nguồn',
+    top: ['F', 'R', '', 'RES', 'P24', 'PLC', 'PP', 'VIA', 'VIB', 'CC'],
+    bottom: ['FLA', 'FLB', 'FLC', '', 'RYA', '', 'RYC', 'FM', 'A', 'B', '', 'GND', '', 'SCR'],
+    corner: 'VFD',
+    tagPrefix: 'T',
+    defaultSpec: 'Altivar 212',
+  }),
+  box({
+    type: 'vfd_acs580',
+    label: 'Biến tần ABB ACS580 - cổng điều khiển',
+    category: 'Động cơ & nguồn',
+    top: ['+24V', '', 'DGND', '', 'DCOM', 'DI1', 'DI2', 'DI3', 'DI4', 'DI5', 'DI6', '', 'SCR', 'AI1', '', 'AGND', '', '+10V', 'AI2', '', 'OUT1', '', 'OUT2', '', 'SGND', 'IN1', 'IN2'],
+    bottom: ['RO1C', '', 'RO1A', '', 'RO1B', '', 'RO2C', '', 'RO2A', '', 'RO2B', '', 'RO3C', '', 'RO3A', '', 'RO3B', 'AO1', 'AO2', 'B+', 'A-'],
+    corner: 'VFD',
+    tagPrefix: 'T',
+    defaultSpec: 'ACS580',
   }),
   box({
     type: 'level_relay',

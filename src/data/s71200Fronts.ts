@@ -1,4 +1,5 @@
 import type { PartConnection, PartGraphic } from '../types';
+import { box, Pen, round, screw, stroke, textWidth, vgrad, write, type Ctx, type Mark } from './frontDraw';
 import type { LedGroup, Plug, S7Module } from './s71200Parts';
 
 /**
@@ -9,17 +10,6 @@ import type { LedGroup, Plug, S7Module } from './s71200Parts';
  * - paintS71200: shaded front with the doors closed, as in the photos (look "Thực tế").
  */
 
-type Anchor = 'l' | 'c' | 'r';
-interface Mark {
-  x: number;
-  y: number;
-  s: string;
-  /** Font size (mm). */
-  h: number;
-  r?: number;
-  a?: Anchor;
-  bold?: boolean;
-}
 /** What is printed on the front: LED windows, brackets and texts, the same in both looks. */
 interface Marks {
   /** Left, top corner of the LED windows. */
@@ -34,19 +24,6 @@ const BAR = { up: [34, 39.1], lo: [60.9, 66] } as const;
 const BAR2 = { up: [31.6, 36.4], lo: [88.6, 93.4] } as const;
 const SMALL = 1.9;
 const NAME = 2.4;
-
-/** Width of a text in Arial (fraction of the font size), close enough to centre labels. */
-export function textWidth(s: string, h: number): number {
-  let w = 0;
-  for (const c of s) {
-    if (/[.,:/ I]/.test(c)) w += 0.278;
-    else if (/[-()]/.test(c)) w += 0.333;
-    else if (/[0-9a-z+]/.test(c)) w += 0.556;
-    else if (/[MW]/.test(c)) w += 0.84;
-    else w += 0.69;
-  }
-  return w * h;
-}
 
 /** Left edge of the signal board cover of a classic CPU. */
 export function boardX(cpu: Pick<S7Module, 'w'>): number {
@@ -200,32 +177,11 @@ function pinText(c: PartConnection, long = false): string {
 
 // ---- open front (line drawing) ------------------------------------------------------------
 
-class Pen {
-  lines: number[][] = [];
-  arcs: number[][] = [];
-  texts: PartGraphic['texts'] = [];
-  line(...p: number[]) {
-    this.lines.push(p.map(round));
-  }
-  rect(x1: number, y1: number, x2: number, y2: number) {
-    this.line(x1, y1, x2, y1, x2, y2, x1, y2, x1, y1);
-  }
-  circle(x: number, y: number, r: number) {
-    this.arcs.push([round(x), round(y), r, 0, 360]);
-  }
-  text(t: Mark) {
-    if (!t.s) return;
-    const w = textWidth(t.s, t.h) * (t.a === 'c' ? 0.5 : t.a === 'r' ? 1 : 0);
-    const a = ((t.r ?? 0) * Math.PI) / 180;
-    this.texts.push({ x: round(t.x - w * Math.cos(a)), y: round(t.y - w * Math.sin(a)), s: t.s, h: t.h, ...(t.r ? { r: t.r } : {}) });
-  }
-  marks(k: Marks) {
-    for (const [x, y] of k.leds) this.rect(x, y, x + LED, y + LED);
-    for (const l of k.lines) this.line(...l);
-    for (const t of k.texts) this.text(t);
-  }
+function drawMarks(p: Pen, k: Marks) {
+  for (const [x, y] of k.leds) p.rect(x, y, x + LED, y + LED);
+  for (const l of k.lines) p.line(...l);
+  for (const t of k.texts) p.text(t);
 }
-const round = (v: number) => Math.round(v * 100) / 100;
 
 const PITCH = 4;
 
@@ -474,7 +430,7 @@ function openBoard2(p: Pen, m: S7Module) {
 /** Line drawing of the module's front, doors open. */
 export function s71200Graphic(m: S7Module): PartGraphic {
   const p = new Pen();
-  p.marks(marksOf(m));
+  drawMarks(p, marksOf(m));
   if (m.family === 'cpu') openCpu(p, m);
   else if (m.family === 'sm') openSm(p, m);
   else if (m.family === 'cm') openCm(p, m);
@@ -486,8 +442,6 @@ export function s71200Graphic(m: S7Module): PartGraphic {
 }
 
 // ---- closed front (shaded) ----------------------------------------------------------------
-
-type Ctx = CanvasRenderingContext2D;
 
 const PRINT = '#e3e9ee';
 const DARK = '#1c2126';
@@ -525,41 +479,6 @@ const G2: Skin = {
     [1, '#4a545d'],
   ],
 };
-
-function vgrad(c: Ctx, y1: number, y2: number, stops: [number, string][]) {
-  const g = c.createLinearGradient(0, y1, 0, y2);
-  for (const [o, s] of stops) g.addColorStop(o, s);
-  return g;
-}
-
-function box(c: Ctx, x1: number, y1: number, x2: number, y2: number, fill: string | CanvasGradient) {
-  c.fillStyle = fill;
-  c.fillRect(x1, y1, x2 - x1, y2 - y1);
-}
-
-function stroke(c: Ctx, color: string, width: number, ...p: number[]) {
-  c.strokeStyle = color;
-  c.lineWidth = width;
-  c.beginPath();
-  c.moveTo(p[0], p[1]);
-  for (let i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]);
-  c.stroke();
-}
-
-function write(c: Ctx, t: Mark, color: string, minSize: number) {
-  if (!t.s || t.h < minSize) return;
-  c.save();
-  c.translate(t.x, t.y);
-  if (t.r) c.rotate((t.r * Math.PI) / 180);
-  // Fonts drawn 10× and scaled down: tiny font sizes are not drawn well.
-  c.scale(0.1, 0.1);
-  c.font = `${t.bold ? 'bold ' : ''}${t.h * 10}px Arial, sans-serif`;
-  c.textAlign = t.a === 'c' ? 'center' : t.a === 'r' ? 'right' : 'left';
-  c.textBaseline = 'alphabetic';
-  c.fillStyle = color;
-  c.fillText(t.s, 0, 0);
-  c.restore();
-}
 
 function printed(c: Ctx, k: Marks, minSize: number) {
   for (const [x, y] of k.leds) {
@@ -662,17 +581,6 @@ function closedBoard(c: Ctx) {
   // Plug.
   box(c, 10.9, 51, 33.4, 61.9, vgrad(c, 51, 61.9, [[0, '#101214'], [0.15, '#34393e'], [1, '#17191c']]));
   for (let i = 0; i < 6; i++) screw(c, 13.4 + 3.5 * i, 56.5, 1.45);
-}
-
-function screw(c: Ctx, x: number, y: number, r: number) {
-  c.beginPath();
-  c.arc(x, y, r, 0, Math.PI * 2);
-  c.fillStyle = '#aeb6bc';
-  c.fill();
-  c.strokeStyle = '#565e65';
-  c.lineWidth = 0.2;
-  c.stroke();
-  stroke(c, '#3b4248', 0.4, x - r * 0.65, y + r * 0.65, x + r * 0.65, y - r * 0.65);
 }
 
 function closedG2(c: Ctx, m: S7Module, minSize: number) {

@@ -10,6 +10,7 @@ import { contactKind, freeContactPairs } from '../crossRef';
 import type { SymbolInstance } from '../types';
 import { netPotentials, wireNets } from '../connections';
 import { terminalDevice } from '../blackBox';
+import { splitNumbers, terminalsInLine, terminalsOfOneStrip } from '../terminalInsert';
 import { PartPicker } from './PartPicker';
 import { BoxAddressFields, DevicePointFields, PlcLinkFields } from './PlcPointFields';
 
@@ -61,12 +62,14 @@ export function PropertiesPanel({ sheetId }: { sheetId: string }) {
 
   if (sheet && selectedIds.length > 1) {
     const count = sheet.symbols.filter((s) => selectedIds.includes(s.id)).length;
+    const terminals = terminalsOfOneStrip(sheet.symbols, selectedIds);
     return (
       <div className="properties">
         <h3>Đang chọn {count} ký hiệu</h3>
         <p className="palette-hint">
           Kéo một ký hiệu đã chọn để di chuyển cả nhóm. Phím mũi tên dịch theo lưới (Shift = 5 ô).
         </p>
+        {terminals.length > 1 && <TerminalNumbersField sheetId={sheetId} label="Số các cầu đấu đang chọn" terminals={terminals} />}
         <div className="field-row">
           <button onClick={copySelection}>Copy</button>
           <button onClick={duplicateSelection}>Nhân bản</button>
@@ -93,6 +96,8 @@ export function PropertiesPanel({ sheetId }: { sheetId: string }) {
     const def = defOf(symbol);
     if (!def) return null;
     const device = terminalDevice(sheet.symbols, symbol);
+    const row = terminalsInLine(sheet.symbols, symbol, 'row');
+    const column = terminalsInLine(sheet.symbols, symbol, 'col');
     return (
       <div className="properties">
         <h3>Thuộc tính ký hiệu</h3>
@@ -145,8 +150,10 @@ export function PropertiesPanel({ sheetId }: { sheetId: string }) {
             )}
           </div>
         )}
+        {row.length > 1 && <TerminalNumbersField sheetId={sheetId} label="Số cả hàng" terminals={row} current={symbol.id} />}
+        {column.length > 1 && <TerminalNumbersField sheetId={sheetId} label="Số cả cột" terminals={column} current={symbol.id} />}
         {def.tagPrefix && !def.devicePoint && !def.plcPoint && !def.potential && (
-          <PartPicker value={symbol.part} onChange={(key) => assignPart({ kind: 'symbol', sheetId, id: symbol.id }, key)} />
+          <PartPicker type={symbol.type} value={symbol.part} onChange={(key) => assignPart({ kind: 'symbol', sheetId, id: symbol.id }, key)} />
         )}
         {def.tagPrefix && !def.devicePoint && !def.plcPoint && !def.potential && <DoorMountField tag={symbol.tag} />}
         {def.resizable && symbol.part && <BoxAddressFields sheet={sheet} box={symbol} />}
@@ -219,6 +226,62 @@ export function PropertiesPanel({ sheetId }: { sheetId: string }) {
           Xóa dây
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Numbers of several terminals in one field, "1, 2, 3" in the order they stand on the page.
+ * Saved on Enter / leaving the field; a number left out keeps that terminal's old one.
+ */
+function TerminalNumbersField({
+  sheetId,
+  label,
+  terminals,
+  current,
+}: {
+  sheetId: string;
+  label: string;
+  terminals: SymbolInstance[];
+  current?: string;
+}) {
+  const setTerminalNumbers = useStore((s) => s.setTerminalNumbers);
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = terminals.map((t) => t.spec).join(', ');
+  const save = () => {
+    if (draft === null) return;
+    setDraft(null);
+    const parts = splitNumbers(draft);
+    const numbers: Record<string, string> = {};
+    terminals.forEach((t, i) => {
+      if (parts[i] && parts[i] !== t.spec) numbers[t.id] = parts[i];
+    });
+    if (Object.keys(numbers).length) setTerminalNumbers(sheetId, numbers);
+  };
+  const typed = draft === null ? terminals.length : splitNumbers(draft).length;
+  const place = current ? terminals.findIndex((t) => t.id === current) + 1 : 0;
+  return (
+    <div className="field">
+      <label>
+        {label} ({terminals.length} cầu đấu)
+      </label>
+      <input
+        value={draft ?? shown}
+        title="Theo thứ tự trái sang phải (hàng) hoặc trên xuống dưới (cột), cách nhau dấu phẩy. Enter để ghi, Esc để bỏ"
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') save();
+          if (e.key === 'Escape') setDraft(null);
+        }}
+      />
+      <p className="palette-hint">
+        {typed < terminals.length
+          ? `Mới có ${typed}/${terminals.length} số: các cầu đấu còn lại giữ số cũ.`
+          : typed > terminals.length
+            ? `Thừa ${typed - terminals.length} số: chỉ lấy ${terminals.length} số đầu.`
+            : `Cách nhau dấu phẩy, Enter để ghi.${place ? ` Cái đang chọn đứng thứ ${place}.` : ''}`}
+      </p>
     </div>
   );
 }

@@ -12,6 +12,7 @@ import {
   setMeta,
   type StoredProject,
 } from './projectDb';
+import { compareCopies } from './compareCopies';
 import {
   fileNameFor,
   folderPermission,
@@ -19,11 +20,14 @@ import {
   getLinkedFolder,
   listFolderProjects,
   pickFolder,
+  readAtName,
   removeProjectFile,
   requestFolderPermission,
   unlinkFolder,
   writeProjectFile,
+  type BadFile,
   type DirHandle,
+  type FolderProject,
 } from './projectFolder';
 
 /**
@@ -51,6 +55,17 @@ interface SaveStatus {
   backupTick: number;
   /** The open project was opened in another tab: this one stops saving until taken back. */
   takenOver: boolean;
+  /** The open project was changed here and on another computer: the user chooses (see FolderConflictDialog). */
+  conflict: FolderConflict | null;
+  /** Something done without being asked, told next to the save state ("loaded the newer version…"). */
+  notice: string | null;
+}
+
+export interface FolderConflict {
+  fileName: string;
+  /** Save time of each version. */
+  folderAt: string;
+  localAt: string;
 }
 
 export const useSaveStatus = create<SaveStatus>(() => ({
@@ -65,6 +80,8 @@ export const useSaveStatus = create<SaveStatus>(() => ({
   persisted: null,
   backupTick: 0,
   takenOver: false,
+  conflict: null,
+  notice: null,
 }));
 
 const LAST_PROJECT = 'lastProjectId';
@@ -103,7 +120,9 @@ channel?.addEventListener('message', (e: MessageEvent<TabMessage>) => {
     // The other tab saved what it had pending when this one opened the project: show it.
     void enqueue(async () => {
       const record = await getStoredProject(m.id);
-      if (record && useStore.getState().project === clean) load((await newestCopy(record)).project, record.fileName ?? null, false);
+      if (!record) return;
+      const copy = await newestCopy(record);
+      if (useStore.getState().project === clean) load(copy, false);
     });
   }
 });
@@ -114,8 +133,7 @@ export async function takeBackProject(): Promise<void> {
   const record = id ? await getStoredProject(id) : undefined;
   status({ takenOver: false });
   if (record) {
-    const { project, fileName } = await newestCopy(record);
-    load(project, fileName);
+    load(await newestCopy(record));
   } else {
     announce('open', id);
   }
@@ -129,37 +147,57 @@ async function refreshFolderState() {
   status({ folderState: perm === 'granted' ? 'granted' : 'prompt', folderName: folder.name });
 }
 
-/** Name for this project's file: its own name, unless another project's file has it already. */
+/** Name for this project's file: its own name, unless another file (or a damaged one) has it already. */
 async function freeFileName(dir: DirHandle, project: Project, current: string | null): Promise<string> {
   const base = fileNameFor(project.name);
   for (let i = 1; i < 100; i++) {
     const name = i === 1 ? base : base.replace(/\.json$/, ` (${i}).json`);
     if (current && name.toLowerCase() === current.toLowerCase()) return current;
-    try {
-      const file = await (await dir.getFileHandle(name)).getFile();
-      const other = JSON.parse(await file.text()) as Project;
-      if (other.id === project.id) return name;
-    } catch {
-      return name; // no such file (or unreadable): free to use
-    }
+    if ((await readAtName(dir, name)).kind === 'free') return name;
   }
   return `${project.id}.json`;
 }
 
-async function writeToFolder(record: StoredProject, gesture: boolean, renamed: boolean): Promise<boolean> {
-  if (!folder) return false;
+/** The project's file in the folder: where it was last, or wherever another computer renamed it to. */
+async function findFile(dir: DirHandle, id: string, fileName: string | undefined): Promise<FolderProject | null> {
+  if (fileName) {
+    const at = await readAtName(dir, fileName);
+    if (at.kind === 'project' && at.file.project.id === id) return at.file;
+  }
+  const same = (await listFolderProjects(dir)).files.filter((f) => f.project.id === id);
+  return same.sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
+}
+
+type FolderWrite =
+  | { kind: 'none' }
+  | { kind: 'written' }
+  /** Changed on another computer: nothing was written. */
+  | { kind: 'folder' | 'conflict'; file: FolderProject };
+
+/**
+ * Write `record` to its file, unless the file holds a version this computer has not seen.
+ * `base`: the version the record was made from, and whether it was edited since.
+ */
+async function writeToFolder(record: StoredProject, gesture: boolean, base: { localAt?: string; changed: boolean }): Promise<FolderWrite> {
+  if (!folder) return { kind: 'none' };
   let ok = (await folderPermission(folder)) === 'granted';
   if (!ok && gesture) ok = await requestFolderPermission(folder);
   status({ folderState: ok ? 'granted' : 'prompt' });
-  if (!ok) return false;
+  if (!ok) return { kind: 'none' };
+  const file = await findFile(folder, record.id, record.fileName);
+  if (file) {
+    const which = compareCopies({ diskAt: file.at, folderAt: record.folderAt, ...base });
+    if (which !== 'local') return { kind: which, file };
+  }
   // Keep the file's name (even one chosen by hand) unless the project was renamed in the app.
-  const name = record.fileName && !renamed ? record.fileName : await freeFileName(folder, record.project, record.fileName ?? null);
-  await writeProjectFile(folder, name, record.project);
+  const renamed = !file || file.project.name !== record.name;
+  const name = renamed ? await freeFileName(folder, record.project, file?.fileName ?? null) : file.fileName;
+  await writeProjectFile(folder, name, { ...record.project, updatedAt: record.updatedAt });
   // Renamed project: the file follows its name.
-  if (record.fileName && record.fileName !== name) await removeProjectFile(folder, record.fileName).catch(() => {});
+  if (file && file.fileName !== name) await removeProjectFile(folder, file.fileName).catch(() => {});
   record.fileName = name;
-  status({ fileName: name });
-  return true;
+  record.folderAt = record.updatedAt;
+  return { kind: 'written' };
 }
 
 async function save(project: Project, gesture: boolean) {
@@ -167,29 +205,61 @@ async function save(project: Project, gesture: boolean) {
   status({ saving: true });
   try {
     const before = await getStoredProject(project.id);
-    const updatedAt = new Date().toISOString();
+    const changed = project !== clean;
+    const now = new Date().toISOString();
+    // Saved again without a change: still the same version (a new stamp would look like an edit
+    // to the other computers).
+    const updatedAt = changed || !before ? now : before.updatedAt;
     const record: StoredProject = {
       id: project.id,
       name: project.name,
       updatedAt,
       project: { ...project, updatedAt },
       fileName: before?.fileName,
+      folderAt: before?.folderAt,
     };
-    let toFolder = false;
+    let result: FolderWrite = { kind: 'none' };
     try {
-      toFolder = await writeToFolder(record, gesture, !!before && before.name !== project.name);
+      result = await writeToFolder(record, gesture, { localAt: before ? before.updatedAt : project.updatedAt, changed });
     } catch (err) {
       status({ error: `Không ghi được vào thư mục: ${err instanceof Error ? err.message : err}` });
+    }
+    if (result.kind === 'folder') {
+      if (useStore.getState().project === project) {
+        // Nothing of ours to save: show what the other computer saved.
+        load(await takeFile(result.file), false);
+        status({ saving: false, savedAt: result.file.at, savedToFolder: true, error: null, notice: TOOK_NEWER });
+        return;
+      }
+      result = { kind: 'none' }; // edited while the folder was read: the save that follows decides
     }
     await putStoredProject(record);
     await setMeta(LAST_PROJECT, project.id);
     announce('saved', project.id);
-    if (useStore.getState().project === project) clean = project;
-    status({ saving: false, savedAt: updatedAt, savedToFolder: toFolder, ...(toFolder ? { error: null } : {}) });
+    const toFolder = result.kind === 'written';
+    if (useStore.getState().project.id === project.id) {
+      if (useStore.getState().project === project) clean = project;
+      status({
+        fileName: record.fileName ?? null,
+        conflict: result.kind === 'conflict' ? conflictOf(result.file, updatedAt) : toFolder ? null : useSaveStatus.getState().conflict,
+      });
+    }
+    status({ saving: false, savedAt: now, savedToFolder: toFolder, notice: null, ...(toFolder ? { error: null } : {}) });
     if (!folder) status({ error: null });
   } catch (err) {
     status({ saving: false, error: `Không lưu được: ${err instanceof Error ? err.message : err}` });
   }
+}
+
+const TOOK_NEWER = 'Đã mở bản mới hơn do máy khác lưu trong thư mục';
+
+const conflictOf = (file: FolderProject, localAt: string): FolderConflict => ({ fileName: file.fileName, folderAt: file.at, localAt });
+
+/** The folder's version becomes the one kept in the browser. */
+async function takeFile(file: FolderProject): Promise<Copy> {
+  const { project, fileName, at } = file;
+  await putStoredProject({ id: project.id!, name: project.name, updatedAt: at, project, fileName, folderAt: at });
+  return { project, fileName, conflict: null };
 }
 
 function enqueue(job: () => Promise<void>): Promise<void> {
@@ -211,27 +281,107 @@ async function flush() {
   else await queue;
 }
 
-function load(project: Project, fileName: string | null, claim = true) {
+/** A project ready to be opened. */
+interface Copy {
+  project: Project;
+  fileName: string | null;
+  conflict: FolderConflict | null;
+}
+
+function load({ project, fileName, conflict }: Copy, claim = true) {
+  const { project: shown, activeSheetId, activePanelId } = useStore.getState();
   useStore.getState().loadProject(project);
   clean = useStore.getState().project;
-  status({ fileName });
+  // The same project again (a newer version of it): stay on the page being looked at.
+  if (shown.id === clean.id) {
+    if (clean.schematicSheets.some((s) => s.id === activeSheetId)) useStore.setState({ activeSheetId });
+    if (clean.panelSheets.some((p) => p.id === activePanelId)) useStore.setState({ activePanelId });
+  }
+  status({ fileName, conflict, notice: null });
   void setMeta(LAST_PROJECT, clean.id);
   if (claim) announce('open', clean.id);
 }
 
-/** Newest of the browser copy and the folder file of a project. */
-async function newestCopy(record: StoredProject): Promise<{ project: Project; fileName: string | null }> {
-  let project = record.project;
-  if (folder && record.fileName && (await folderPermission(folder)) === 'granted') {
-    try {
-      const file = await (await folder.getFileHandle(record.fileName)).getFile();
-      const onDisk = JSON.parse(await file.text()) as Project;
-      if (onDisk.id === record.id && (onDisk.updatedAt ?? '') > (project.updatedAt ?? '')) project = onDisk;
-    } catch {
-      // File moved or deleted outside the app: the browser copy is still there.
-    }
+/**
+ * The copy of a project to open: the folder's when another computer saved it since and nothing
+ * is waiting here, else the browser's (with the conflict to settle, when both changed).
+ */
+async function newestCopy(record: StoredProject): Promise<Copy> {
+  const local: Copy = { project: record.project, fileName: record.fileName ?? null, conflict: null };
+  if (!folder || (await folderPermission(folder)) !== 'granted') return local;
+  try {
+    const file = await findFile(folder, record.id, record.fileName);
+    if (!file) return local;
+    const which = compareCopies({ diskAt: file.at, folderAt: record.folderAt, localAt: record.updatedAt, changed: false });
+    if (which === 'folder') return await takeFile(file);
+    if (which === 'conflict') local.conflict = conflictOf(file, record.updatedAt);
+  } catch {
+    // The file cannot be read now: the browser copy is still there.
   }
-  return { project, fileName: record.fileName ?? null };
+  return local;
+}
+
+/** Back in this window: another computer may have saved the open project meanwhile. */
+async function checkFolder() {
+  const idle = () => !timer && useStore.getState().project === clean && !useSaveStatus.getState().takenOver && !useSaveStatus.getState().conflict;
+  if (!folder || !idle()) return;
+  const id = clean?.id;
+  const record = id ? await getStoredProject(id) : undefined;
+  if (!record) return;
+  const copy = await newestCopy(record);
+  if (!idle() || clean?.id !== id) return;
+  if (copy.conflict) status({ conflict: copy.conflict });
+  else if (copy.project !== record.project) {
+    load(copy, false);
+    status({ savedAt: copy.project.updatedAt ?? null, savedToFolder: true, notice: TOOK_NEWER });
+  }
+}
+
+/**
+ * Settle a conflict. The version not chosen is kept as a project of its own, so nothing drawn on
+ * either computer is lost.
+ */
+export function resolveConflict(keep: 'folder' | 'local'): Promise<void> {
+  return enqueue(async () => {
+    const { conflict } = useSaveStatus.getState();
+    const mine = useStore.getState().project;
+    if (!conflict || !folder || !mine.id) return;
+    const before = await getStoredProject(mine.id);
+    const file = await findFile(folder, mine.id, conflict.fileName);
+    if (file && keep === 'folder') {
+      await addCopy(mine, `${mine.name} (bản của máy này ${shortTime(conflict.localAt)})`);
+      load(await takeFile(file), false);
+      status({ savedAt: file.at, savedToFolder: true, error: null });
+      return;
+    }
+    if (file) {
+      await addCopy(file.project, `${file.project.name} (bản trong thư mục ${shortTime(file.at)})`);
+      // That version is now seen and kept: ours may replace it.
+      if (before) await putStoredProject({ ...before, fileName: file.fileName, folderAt: file.at });
+    }
+    status({ conflict: null });
+    await save(mine, true);
+  });
+}
+
+/** "02-01 14h05": usable in a file name. */
+function shortTime(iso: string): string {
+  const d = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return Number.isNaN(d.getTime()) ? '' : `${two(d.getDate())}-${two(d.getMonth() + 1)} ${two(d.getHours())}h${two(d.getMinutes())}`;
+}
+
+/** Store `source` as a new project, in the browser and in the folder when it may be written. */
+async function addCopy(source: Project, name: string): Promise<void> {
+  const updatedAt = new Date().toISOString();
+  const project: Project = { ...structuredClone(source), id: uuid(), name, updatedAt };
+  const record: StoredProject = { id: project.id!, name, updatedAt, project };
+  await putStoredProject(record);
+  if (folder && (await folderPermission(folder)) === 'granted') {
+    const fileName = await freeFileName(folder, project, null);
+    await writeProjectFile(folder, fileName, project);
+    await putStoredProject({ ...record, fileName, folderAt: updatedAt });
+  }
 }
 
 let started = false;
@@ -279,8 +429,7 @@ export async function initProjectSync() {
     const lastId = await getMeta<string>(LAST_PROJECT);
     const record = lastId ? await getStoredProject(lastId) : undefined;
     if (record) {
-      const { project, fileName } = await newestCopy(record);
-      load(project, fileName);
+      load(await newestCopy(record));
     } else {
       clean = useStore.getState().project;
     }
@@ -295,6 +444,7 @@ export async function initProjectSync() {
     timer = setTimeout(() => {
       timer = null;
       const latest = useStore.getState().project;
+      if (latest === clean) return; // only opened, not changed
       void enqueue(() => save(latest, false));
     }, DELAY_MS);
   });
@@ -302,6 +452,7 @@ export async function initProjectSync() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && timer) void saveNow(false);
   });
+  window.addEventListener('focus', () => void enqueue(() => checkFolder().catch(() => {})));
 }
 
 // ---- Project manager ----
@@ -316,10 +467,11 @@ export interface ProjectEntry {
   panels: number;
 }
 
-/** Projects in the browser and in the linked folder, newest first (one row per project). */
-export async function listProjects(): Promise<ProjectEntry[]> {
+/** Projects in the browser and in the linked folder, newest first (one row per project); `bad`: files that cannot be opened. */
+export async function listProjects(): Promise<{ projects: ProjectEntry[]; bad: BadFile[] }> {
   await refreshFolderState();
   const rows = new Map<string, ProjectEntry>();
+  let bad: BadFile[] = [];
   for (const r of await listStoredProjects()) {
     rows.set(r.id, {
       id: r.id,
@@ -332,12 +484,14 @@ export async function listProjects(): Promise<ProjectEntry[]> {
     });
   }
   if (folder && useSaveStatus.getState().folderState === 'granted') {
-    for (const f of await listFolderProjects(folder)) {
+    const found = await listFolderProjects(folder);
+    bad = found.bad;
+    for (const f of found.files) {
       const id = f.project.id ?? `file:${f.fileName}`;
-      const updatedAt = f.project.updatedAt ?? new Date(f.lastModified).toISOString();
+      const updatedAt = f.at;
       const row = rows.get(id);
       if (row) {
-        row.fileName = f.fileName;
+        if (!row.fileName || updatedAt > row.updatedAt) row.fileName = f.fileName;
         if (updatedAt > row.updatedAt) Object.assign(row, { updatedAt, name: f.project.name });
       } else {
         rows.set(id, {
@@ -352,38 +506,33 @@ export async function listProjects(): Promise<ProjectEntry[]> {
       }
     }
   }
-  return [...rows.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return { projects: [...rows.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), bad };
+}
+
+/** The project in file `fileName` of the folder; throws (with a message for the user) when it cannot be opened. */
+async function projectInFolder(dir: DirHandle, fileName: string): Promise<FolderProject> {
+  const at = await readAtName(dir, fileName);
+  if (at.kind !== 'project') throw new Error(`Không mở được "${fileName}": file đã bị xóa hoặc bị hỏng.`);
+  return at.file;
 }
 
 export async function openProject(entry: ProjectEntry): Promise<void> {
   await flush();
   const record = entry.inBrowser ? await getStoredProject(entry.id) : undefined;
-  let hadId = true;
   if (record) {
-    const { project, fileName } = await newestCopy({ ...record, fileName: record.fileName ?? entry.fileName ?? undefined });
-    load(project, fileName);
-  } else if (folder && entry.fileName) {
-    const file = await (await folder.getFileHandle(entry.fileName)).getFile();
-    const project = JSON.parse(await file.text()) as Project;
-    hadId = !!project.id;
-    load(project, entry.fileName); // loadProject gives a file without id one
-  } else {
+    load(await newestCopy({ ...record, fileName: record.fileName ?? entry.fileName ?? undefined }));
     return;
   }
+  if (!folder || !entry.fileName) return;
+  const { project, fileName, at } = await projectInFolder(folder, entry.fileName);
+  load({ project, fileName, conflict: null }); // loadProject gives a file without id one
   // Keep a browser copy, and remember which file it belongs to.
   const p = useStore.getState().project;
   await enqueue(async () => {
-    const before = await getStoredProject(p.id!);
-    await putStoredProject({
-      id: p.id!,
-      name: p.name,
-      updatedAt: p.updatedAt ?? new Date().toISOString(),
-      project: p,
-      fileName: entry.fileName ?? before?.fileName,
-    });
+    await putStoredProject({ id: p.id!, name: p.name, updatedAt: at, project: p, fileName, folderAt: at });
+    // A file written by hand / an older version: store its new id in it.
+    if (!project.id && folder) await writeProjectFile(folder, fileName, { ...p, updatedAt: at });
   });
-  // A file written by hand / an older version: store its new id in it.
-  if (!hadId) await saveNow(false);
 }
 
 /** Start an empty project; `init`: name and title block information chosen in "Dự án mới". */
@@ -394,7 +543,7 @@ export async function newProject(init?: Partial<Pick<Project, 'name' | 'titleInf
     const clean = Object.fromEntries(Object.entries(init).filter(([, v]) => v !== undefined));
     useStore.setState((s) => ({ project: { ...s.project, ...clean } }));
   }
-  status({ fileName: null, takenOver: false });
+  status({ fileName: null, takenOver: false, conflict: null });
   await saveNow(false);
 }
 
@@ -415,7 +564,7 @@ export async function importProject(project: Project, asCopy = false): Promise<v
   if (asCopy) project = { ...project, id: uuid(), name: `${project.name} (bản sao)` };
   useStore.getState().loadProject(project);
   const p = useStore.getState().project;
-  status({ takenOver: false });
+  status({ takenOver: false, conflict: null });
   announce('open', p.id);
   const existing = await getStoredProject(p.id!);
   status({ fileName: existing?.fileName ?? null });
@@ -425,19 +574,10 @@ export async function importProject(project: Project, asCopy = false): Promise<v
 export async function duplicateProject(entry: ProjectEntry): Promise<void> {
   await flush();
   const record = await getStoredProject(entry.id);
-  let source = record?.project;
-  if (!source && folder && entry.fileName) {
-    source = JSON.parse(await (await (await folder.getFileHandle(entry.fileName)).getFile()).text()) as Project;
-  }
-  if (!source) return;
-  const updatedAt = new Date().toISOString();
-  const copy: Project = { ...structuredClone(source), id: uuid(), name: `${source.name} (bản sao)`, updatedAt };
-  await putStoredProject({ id: copy.id!, name: copy.name, updatedAt, project: copy });
-  if (folder && (await folderPermission(folder)) === 'granted') {
-    const name = await freeFileName(folder, copy, null);
-    await writeProjectFile(folder, name, copy);
-    await putStoredProject({ id: copy.id!, name: copy.name, updatedAt, project: copy, fileName: name });
-  }
+  let source: Project | undefined;
+  if (record) source = (await newestCopy(record)).project;
+  else if (folder && entry.fileName) source = (await projectInFolder(folder, entry.fileName)).project;
+  if (source) await addCopy(source, `${source.name} (bản sao)`);
 }
 
 /** Remove a project from the browser and, if asked, its file from the folder. Not the open one. */
@@ -470,17 +610,27 @@ export async function forgetFolder(): Promise<void> {
   status({ folderState: folderSupported() ? 'none' : 'unsupported', folderName: null, fileName: null, savedToFolder: false });
 }
 
-/** Write every browser project into the folder (after linking it the first time). */
-export async function copyAllToFolder(): Promise<number> {
-  if (!folder || !(await requestFolderPermission(folder))) return 0;
-  await flush();
-  let n = 0;
+/**
+ * Write every browser project into the folder (after linking it the first time). One that
+ * another computer changed there is left alone (`skipped`): opening it settles which to keep.
+ */
+export async function copyAllToFolder(): Promise<{ written: number; skipped: string[] }> {
+  const out = { written: 0, skipped: [] as string[] };
+  if (!folder || !(await requestFolderPermission(folder))) return out;
+  await saveNow(true);
   for (const r of await listStoredProjects()) {
-    const name = await freeFileName(folder, r.project, r.fileName ?? null);
-    await writeProjectFile(folder, name, r.project);
-    await putStoredProject({ ...r, fileName: name });
-    if (r.id === useStore.getState().project.id) status({ fileName: name });
-    n++;
+    if (r.id === useStore.getState().project.id) {
+      if (useSaveStatus.getState().savedToFolder) out.written++;
+      else out.skipped.push(r.name);
+      continue;
+    }
+    const record = { ...r };
+    const result = await writeToFolder(record, true, { localAt: r.updatedAt, changed: false });
+    if (result.kind === 'written') {
+      await putStoredProject(record);
+      out.written++;
+    } else if (result.kind === 'conflict') out.skipped.push(r.name);
+    else if (result.kind === 'folder') await takeFile(result.file); // newer there, nothing new here
   }
-  return n;
+  return out;
 }

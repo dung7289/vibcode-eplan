@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { loadProjectFromFile } from '../persistence/projectFile';
+import type { BadFile } from '../persistence/projectFolder';
 import type { Project } from '../types';
 import { NewProjectDialog } from './NewProjectDialog';
 import {
@@ -34,6 +35,8 @@ export function ProjectManager({ onClose }: { onClose: () => void }) {
   const folderState = useSaveStatus((s) => s.folderState);
   const folderName = useSaveStatus((s) => s.folderName);
   const [rows, setRows] = useState<ProjectEntry[] | null>(null);
+  /** Project files of the folder that cannot be opened. */
+  const [bad, setBad] = useState<BadFile[]>([]);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [query, setQuery] = useState('');
@@ -44,7 +47,9 @@ export function ProjectManager({ onClose }: { onClose: () => void }) {
 
   const refresh = useCallback(async () => {
     try {
-      setRows(await listProjects());
+      const found = await listProjects();
+      setRows(found.projects);
+      setBad(found.bad);
     } catch (err) {
       setError(message(err));
       setRows([]);
@@ -159,8 +164,11 @@ export function ProjectManager({ onClose }: { onClose: () => void }) {
                   title="Ghi mọi dự án đang có trong trình duyệt thành file trong thư mục"
                   onClick={() =>
                     act(async () => {
-                      const n = await copyAllToFolder();
-                      setNote(`Đã ghi ${n} dự án vào thư mục.`);
+                      const { written, skipped } = await copyAllToFolder();
+                      setNote(
+                        `Đã ghi ${written} dự án vào thư mục.` +
+                          (skipped.length ? ` Chưa ghi ${skipped.join(', ')}: trong thư mục có bản do máy khác sửa, mở dự án để chọn bản giữ lại.` : ''),
+                      );
                     })
                   }
                 >
@@ -259,6 +267,16 @@ export function ProjectManager({ onClose }: { onClose: () => void }) {
             </tbody>
           </table>
         </div>
+
+        {bad.length > 0 && (
+          <div className="pm-clash-warn">
+            {bad.map((b) => (
+              <div key={b.fileName}>
+                ⚠ {b.fileName}: {b.reason}
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="modal-actions">
           {error && <span className="toolbar-error">{error}</span>}

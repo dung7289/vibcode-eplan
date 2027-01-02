@@ -41,7 +41,7 @@ export function CrossRefPanel({ sheetId, symbol }: { sheetId: string; symbol: Sy
     const cap = capacityOf(symbol);
     const setCap = (kind: 'no' | 'nc', value: string) => {
       const n = Math.max(0, Math.min(9, Math.round(Number(value) || 0)));
-      updateSymbol(sheetId, symbol.id, { auxContacts: { no: cap.no, nc: cap.nc, [kind]: n } });
+      updateSymbol(sheetId, symbol.id, { auxContacts: { ...symbol.auxContacts, no: cap.no, nc: cap.nc, [kind]: n } });
     };
     return (
       <div className="xref">

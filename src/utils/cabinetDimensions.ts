@@ -89,9 +89,13 @@ export function deviceSizeOf(symbolType: string, points = 1): DeviceSize {
       return s(36, 90, 'din', 1, C.protect, 'MCB 2P');
     case 'mcb_3p':
       return s(54, 90, 'din', 1, C.protect, 'MCB 3P');
+    case 'mcb_4p':
+      return s(72, 90, 'din', 1, C.protect, 'MCB 4P');
     case 'fuse':
       return s(18, 90, 'din', 1, C.protect, 'Cầu chì');
     case 'mccb':
+    case 'mccb_2p':
+    case 'mccb_4p':
       return s(105, 161, 'plate', 0, C.protect, 'MCCB');
     case 'contactor_3p':
     case 'contactor_coil':
@@ -113,10 +117,22 @@ export function deviceSizeOf(symbolType: string, points = 1): DeviceSize {
     case 'plc_rs485':
       return s(100, 100, 'din', 4, C.plc, 'PLC');
     case 'power_supply':
+    case 'power_supply_3p':
       return s(40, 90, 'din', 5, C.power, 'Nguồn 24VDC');
     case 'transformer':
       return s(100, 90, 'plate', 5, C.power, 'Biến áp');
     case 'vfd':
+    case 'vfd_ehvac':
+    case 'vfd_ace':
+    case 'vfd_ace_e3':
+    case 'vfd_gd20':
+    case 'vfd_gd200a':
+    case 'vfd_gd270':
+    case 'vfd_atv630':
+    case 'vfd_atv610':
+    case 'vfd_atv212':
+    case 'vfd_acs580':
+    case 'vfd_control':
       return s(100, 200, 'plate', 6, C.drive, 'Biến tần');
     case 'soft_starter':
       return s(100, 200, 'plate', 6, C.drive, 'Khởi động mềm');
@@ -161,7 +177,7 @@ export interface CabinetDevice {
 /** Rank of a symbol type for "which symbol is the device" (main contacts before coils…). */
 function mainRank(type: string): number {
   const o = deviceSizeOf(type);
-  if (/^(mcb|mccb|fuse|contactor_3p|thermal_relay|vfd|soft_starter|power_supply|transformer|black_box)/.test(type)) return 0;
+  if (/^(mcb|mccb|fuse|contactor_3p|thermal_relay|vfd$|soft_starter|power_supply|transformer|black_box)/.test(type)) return 0;
   if (/coil/.test(type)) return 1;
   if (/^plc/.test(type)) return 2;
   return 3 + (o.kind === 'Thiết bị' ? 1 : 0);

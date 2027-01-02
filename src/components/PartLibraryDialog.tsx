@@ -4,7 +4,6 @@ import type { LibraryPart } from '../types';
 import { DEVICE_LIBRARY } from '../data/deviceLibrary';
 import { importPartFiles } from '../import/partImport';
 import {
-  builtinParts,
   graphicBadge,
   loadGlobalParts,
   mergeParts,
@@ -15,6 +14,7 @@ import {
   usedPartKeys,
   type PartScope,
 } from '../partLibrary';
+import { builtinParts } from '../data/builtinParts';
 import { PartDxfDialog, graphicLabel, savePartGraphic } from './PartDxfDialog';
 
 const LAYOUT_KINDS = DEVICE_LIBRARY.filter((d) => !d.resizable && !d.noBom);
@@ -129,7 +129,7 @@ export function PartLibraryDialog({ onClose }: { onClose: () => void }) {
             Thư viện chung máy này ({globalParts.length})
           </button>
           <button className={fixed ? 'active' : ''} onClick={() => setScope('builtin')}>
-            Có sẵn: Siemens S7-1200 ({builtinParts().length})
+            Có sẵn trong app ({builtinParts().length})
           </button>
         </div>
         <div className="part-lib-bar">

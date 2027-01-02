@@ -224,7 +224,7 @@ export function renumberDeviceTags(project: Project): Project {
  * on the load side pin of the device feeding the connection, else on any power pin.
  */
 /** Three-phase power devices: a wire on their main poles is a power wire even with no motor downstream (feeder to another cabinet, terminals…). */
-const THREE_PHASE = new Set(['mccb', 'mcb_3p', 'contactor_3p', 'thermal_relay', 'vfd', 'soft_starter', 'motor']);
+const THREE_PHASE = new Set(['mccb', 'mccb_4p', 'mcb_3p', 'mcb_4p', 'contactor_3p', 'thermal_relay', 'vfd', 'soft_starter', 'motor']);
 
 type NetPhase = { phase: number; segment: string; threePhase: boolean };
 

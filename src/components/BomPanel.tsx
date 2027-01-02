@@ -118,7 +118,8 @@ export function BomPanel() {
         </tbody>
       </table>
       <p className="bom-extra-hint">
-        Dây đơn: mỗi kết nối giữa hai thiết bị là một dây. Cáp nhiều lõi lấy chiều dài nhập ở bảng Cáp. Đầu cos 2 cái mỗi lõi,
+        Dây đơn: mỗi kết nối giữa hai thiết bị là một dây. Cáp nhiều lõi lấy chiều dài nhập ở bảng Cáp. Đầu cos 2 cái mỗi lõi;
+        mạch động lực chọn theo cực đấu thiết bị (nút Tính cáp, đầu cos, thẻ Đầu cos),
         ống lồng số dây 2 cái mỗi dây có số, chặn DIN 2 cái mỗi thanh. Xuất Excel có thêm sheet "Vật tư phụ" và "Tiên lượng"
         (cột Đơn giá để trống, Thành tiền tính bằng công thức).
       </p>

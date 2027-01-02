@@ -5,6 +5,8 @@ import { useStore } from '../store';
 import { frameGeom, paperLabel } from '../paper';
 import type { DeviceInstance, PanelSheet, PaperSetting } from '../types';
 import { cableList, panelLegend, terminalDiagram } from '../reports';
+import { accessorySettings } from '../accessories';
+import { computePowerLugs } from '../lugs';
 import { panelSections } from '../panelSections';
 import { layoutDimensions } from '../panelArrange';
 import { dimBounds, resolveDim } from '../panelDims';
@@ -13,6 +15,7 @@ import { isStaged } from '../layoutSync';
 import { cutoutText, doorHoles, holeDimensions } from '../cutout';
 import {
   cableSection,
+  lugSections,
   HOLE_COLUMNS,
   HOLE_ROWS,
   renderCutoutPage,
@@ -240,7 +243,7 @@ function snapshotPanel(stage: Konva.Stage, crop: { x: number; y: number; w: numb
  * Walks every schematic sheet and panel sheet, switching the active view so each
  * one mounts its Konva stage, snapshots it, then restores the original view.
  * The drawing set starts with a cover and a table of contents and ends with the
- * terminal diagram and the cable list.
+ * terminal diagram, the cable list and the lugs of the power circuits.
  */
 export async function exportProjectToPdf(): Promise<void> {
   const { doc, fileName } = await buildProjectPdf();
@@ -275,6 +278,18 @@ export async function buildProjectPdf(): Promise<{ doc: jsPDF; fileName: string 
     rows,
     part: cableChunks.length > 1 ? ` (${i + 1}/${cableChunks.length})` : '',
   }));
+
+  const sparePct = accessorySettings(project).sparePct;
+  const lugPages = lugSections(computePowerLugs(project, sparePct), sparePct).flatMap((sec, s) => {
+    const chunks = paginate(sec);
+    return chunks.map((rows, i) => ({
+      sec,
+      rows,
+      title: s === 0 ? 'Bảng đầu cos động lực' : 'Cực đấu thiết bị động lực',
+      unit: s === 0 ? 'loại' : 'dòng',
+      part: chunks.length > 1 ? ` (${i + 1}/${chunks.length})` : '',
+    }));
+  });
 
   // Each panel / door: its drawing with the legend beside it, then the legend rows that did not fit.
   const panelPlans = project.panelSheets.map((panel) => {
@@ -324,6 +339,7 @@ export async function buildProjectPdf(): Promise<{ doc: jsPDF; fileName: string 
       title: 'Danh sách cáp' + t.part,
       note: `${t.rows.length} cáp`,
     })),
+    ...lugPages.map((t) => ({ kind: 'Đầu cos', title: t.title + t.part, note: `${t.rows.length} ${t.unit}` })),
   ];
   const tocCount = (n: number) =>
     paginate(
@@ -477,6 +493,7 @@ export async function buildProjectPdf(): Promise<{ doc: jsPDF; fileName: string 
         title: t.sec.heading.replace('SƠ ĐỒ HÀNG KẸP', 'Sơ đồ hàng kẹp'),
       })),
       ...cablePages.map((t) => ({ ...t, title: 'Danh sách cáp' })),
+      ...lugPages,
     ];
     for (const t of reports) {
       reportPage(renderTablePage(t.sec, t.rows, t.part, footer(String(page), t.title + t.part)));

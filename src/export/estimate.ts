@@ -56,7 +56,7 @@ export function estimateSheetRows(project: Project): (string | number)[][] {
     }
     n += 1;
     const r = rows.length + 1;
-    rows.push([n, 'TT', it.name, it.unit, it.calc ?? '', it.formula ? `=ROUNDUP(${it.formula.slice(1)},0)` : it.qty, '', `=F${r}*G${r}`, it.note ?? '']);
+    rows.push([n, 'TT', it.name, it.unit, it.calc ?? '', it.formula ? `=ROUNDUP(ROUND(${it.formula.slice(1)},6),0)` : it.qty, '', `=F${r}*G${r}`, it.note ?? '']);
   }
   const last = rows.length;
   rows.push(['', 'THM', 'CỘNG HẠNG MỤC', '', '', '', '', last >= first ? `=SUMIF(A${first}:A${last},">0",H${first}:H${last})` : 0, '']);

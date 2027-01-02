@@ -130,7 +130,9 @@ export function CablePanel() {
             <th>Số dây</th>
             <th>Lõi đấu</th>
             <th>Trang</th>
-            <th title="Chiều dài đo tại hiện trường hoặc ước tính, mét. Được lưu theo hai đầu cáp + loại cáp.">Dài (m)</th>
+            <th title="Chiều dài MỘT sợi cáp, đo tại hiện trường hoặc ước tính, mét. Loại cáp ghi &quot;2 cáp …&quot; hay &quot;2x(…)&quot; thì bảng tổng tự nhân số sợi. Được lưu theo hai đầu cáp + loại cáp.">
+              Dài 1 sợi (m)
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -154,7 +156,7 @@ export function CablePanel() {
           {rows.length === 0 && (
             <tr>
               <td colSpan={9} className="empty-row">
-                Chưa có cáp nhiều lõi. Cáp là các dây có "Loại cáp" nhiều lõi (vd. 4x2.5mm2, 3x6+1x4mm2): đặt trong danh sách dây hoặc dùng "Tính cáp động lực".
+                Chưa có cáp nhiều lõi. Cáp là các dây có "Loại cáp" nhiều lõi (vd. 4x2.5mm2, 3x6+1x4mm2): đặt trong danh sách dây hoặc dùng "Tính cáp, đầu cos".
               </td>
             </tr>
           )}

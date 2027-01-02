@@ -62,6 +62,7 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
     for (const p of projectParts ?? []) if (p.graphic) m.set(p.key, p.graphic);
     return m;
   }, [projectParts, globalParts]);
+  const orderNrs = useMemo(() => new Map([...globalParts, ...(projectParts ?? [])].map((p) => [p.key, p.orderNr])), [projectParts, globalParts]);
   const tagsInSchematic = useMemo(() => schematicTags(schematicSheets), [schematicSheets]);
   const clipboard = useStore((s) => s.clipboard);
   const copySelection = useStore((s) => s.copySelection);
@@ -768,6 +769,7 @@ export function PanelCanvas({ panel }: { panel: PanelSheet }) {
                 def={def}
                 pxPerMm={PX_PER_MM}
                 graphic={device.part && !NO_GRAPHIC.has(def.body ?? '') ? graphics.get(device.part) : undefined}
+                orderNr={device.part ? (orderNrs.get(device.part) ?? findPart(useStore.getState().project, device.part)?.orderNr) : undefined}
                 selected={selectedSet.has(device.id)}
                 single={selectedIds.length === 1 && selectedIds[0] === device.id}
                 staged={stagedIds.has(device.id)}

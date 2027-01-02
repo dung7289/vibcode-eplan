@@ -220,6 +220,8 @@ export interface ConnectionRow {
   to: string;
   /** All drawn wires of this connection. */
   wireIds: string[];
+  /** The two device pins it joins; none when one side is not connected. */
+  ends?: [WireEndpoint, WireEndpoint];
 }
 
 /**
@@ -244,7 +246,7 @@ export function connectionRows(symbols: SymbolInstance[], wires: Wire[]): Connec
     const group = groups.get(k)!;
     const viaPoint = group.some((x) => [x.from, x.to].some((e) => isConnectionSymbol(symbols.find((s) => s.id === e.symbolId)?.type ?? '')));
     if (!viaPoint) {
-      for (const x of group) rows.push({ wire: x, number: x.number, from: label(x.from), to: label(x.to), wireIds: [x.id] });
+      for (const x of group) rows.push({ wire: x, number: x.number, from: label(x.from), to: label(x.to), wireIds: [x.id], ends: [x.from, x.to] });
       continue;
     }
     const pins = devicePins(symbols, group);
@@ -254,7 +256,7 @@ export function connectionRows(symbols: SymbolInstance[], wires: Wire[]): Connec
       continue;
     }
     for (let i = 0; i + 1 < pins.length; i++) {
-      rows.push({ wire: w, number: w.number, from: label(pins[i].e), to: label(pins[i + 1].e), wireIds: ids });
+      rows.push({ wire: w, number: w.number, from: label(pins[i].e), to: label(pins[i + 1].e), wireIds: ids, ends: [pins[i].e, pins[i + 1].e] });
     }
   }
   return rows;

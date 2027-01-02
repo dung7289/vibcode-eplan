@@ -5,7 +5,7 @@ import App from './App.tsx'
 import { initProjectSync } from './persistence/projectSync'
 import { loadGlobalParts } from './partLibrary'
 import { initMcpBridge } from './bridge/mcpBridge'
-import { ErrorBoundary, TabTakenOverlay } from './components/AppGuards'
+import { ErrorBoundary, FolderConflictDialog, TabTakenOverlay } from './components/AppGuards'
 
 // Open the last project and save every change automatically (browser + project folder).
 void initProjectSync()
@@ -25,6 +25,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
       <App />
+      <FolderConflictDialog />
       <TabTakenOverlay />
     </ErrorBoundary>
   </StrictMode>,

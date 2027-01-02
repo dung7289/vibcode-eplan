@@ -13,6 +13,11 @@ export interface StoredProject {
   project: Project;
   /** Name of this project's file in the linked folder, once it has been written there. */
   fileName?: string;
+  /**
+   * Time stamp of that file when this computer last read or wrote it. A different stamp in
+   * the folder means another computer saved the project since (see compareCopies).
+   */
+  folderAt?: string;
 }
 
 const DB_NAME = 've-dien';

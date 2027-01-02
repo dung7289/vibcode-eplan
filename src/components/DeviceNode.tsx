@@ -33,12 +33,14 @@ interface Props {
   onResize?: (widthMm: number, heightMm: number) => void;
   /** Real front of the device's manufacturer part (its DXF or EPLAN macro), drawn instead of the box. */
   graphic?: PartGraphic;
+  /** Order number of that part: all that is written under the tag. */
+  orderNr?: string;
 }
 
 const OUTLINE = '#1f2430';
 
 export function DeviceNode(props: Props) {
-  const { device, def, pxPerMm, selected, single, staged, orphan, snap, onSelect, onDragStart, onDragMove, onDragEnd, onResize, graphic } = props;
+  const { device, def, pxPerMm, selected, single, staged, orphan, snap, onSelect, onDragStart, onDragMove, onDragEnd, onResize, graphic, orderNr } = props;
   const groupRef = useRef<Konva.Group>(null);
   const realistic = useLayoutStyle((s) => s.style === 'realistic');
   const [liveSize, setLiveSize] = useState<{ w: number; h: number } | null>(null);
@@ -64,6 +66,9 @@ export function DeviceNode(props: Props) {
   // As wide as the tag itself: a wider box would take the clicks meant for the next device.
   const tagWidth = fitText(device.tag, w * 3, labelFontSize, 'bold').width;
   // A signal board lies inside its CPU: its tag goes on the board, below it is the CPU's own text.
+  // Under the tag only the order number: the description is for the BOM. A device without a part
+  // keeps its name, three lines at most.
+  const caption = orderNr || device.name || device.spec;
   const onBoard = isS7Board(s7Module(device.part));
   const boardFont = Math.min(labelFontSize, Math.max(5, w / 3));
   const boardTagWidth = fitText(device.tag, w * 3, boardFont, 'bold').width + 2;
@@ -117,13 +122,15 @@ export function DeviceNode(props: Props) {
       {hasTag && device.tag && !onBoard && (
         <UprightText turn={device.rotation} text={device.tag} x={(w - tagWidth) / 2} y={h + 3} width={tagWidth} align="center" fontSize={labelFontSize} fontStyle="bold" fill={tagColor} />
       )}
-      {hasTag && !onBoard && (device.name || device.spec) && (
+      {hasTag && !onBoard && caption && (
         <UprightText
           turn={device.rotation}
-          text={device.name || device.spec}
+          text={caption}
           x={-2}
           y={h + 3 + labelFontSize + 2}
           width={w + 4}
+          height={orderNr ? undefined : (labelFontSize - 1) * 3 + 1}
+          ellipsis={!orderNr}
           wrap="word"
           align="center"
           fontSize={labelFontSize - 1}

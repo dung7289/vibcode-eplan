@@ -3,7 +3,8 @@ import { DEVICE_BY_TYPE, deviceBox, deviceSize } from './data/deviceLibrary';
 import { findPart } from './partLibrary';
 import { endpointLabel, getPinLabel } from './geometry';
 import { frameColumnAt } from './paper';
-import { connectionRows, isConnectionSymbol, netPotentials, wireNets } from './connections';
+import { connectionRows, isConnectionSymbol, netPotentials, wireNets, type ConnectionRow } from './connections';
+import { hasNoCable, NO_WIRE, sizeProject } from './powerCable';
 import { buildCrossRefs, contactKind } from './crossRef';
 import { terminalDevice } from './blackBox';
 import { deviceSectionOf } from './panelSections';
@@ -169,29 +170,71 @@ export interface CableRow {
   pages: string[];
   sheetId: string;
   wireId: string;
-  /** Length typed by the user (m). */
+  /** Cables laid side by side (star-delta "2 cáp 3x25+1x16mm2", "2x(3x120+1x95)mm2"). */
+  count: number;
+  /** Type of one of them. */
+  oneType: string;
+  /** Length typed by the user (m), of one cable. */
   length?: number;
 }
 
 /** A multi-core cable ("4x2.5mm2", "3x6+1x4mm2", "CVV 2x1.5"), not a single wire ("1x1mm2"). */
 export function isMultiCore(cable: string): boolean {
   const c = cable.trim();
-  if (!c) return false;
+  if (!c || c === NO_WIRE) return false;
   return !/^(\d+\s*x\s*\()?\s*1\s*x/i.test(c);
+}
+
+/**
+ * Cables or wires side by side in one cable text: "2 cáp 3x25+1x16mm2" → 2 of "3x25+1x16mm2",
+ * "2x(1x120)mm2" → 2 of "1x120mm2". "2x(2x0.75)" is one cable of twisted pairs, not two.
+ */
+export function parallelCables(cable: string): { n: number; one: string } {
+  const text = cable.trim();
+  const words = /^(\d+)\s*(?:cáp|sợi|dây)\s+(.+)$/i.exec(text);
+  const group = /^(\D*)(\d+)\s*x\s*\(([^()]+)\)\s*(mm2|mm²)?$/i.exec(text);
+  const inner = group && (group[3].includes('+') || /^\s*(?:1|[3-9]|\d\d)\s*x/i.test(group[3])) ? `${group[1]}${group[3].trim()}${group[4] ?? ''}` : null;
+  const [n, rest] = words ? [Number(words[1]), words[2]] : inner ? [Number(group![2]), inner] : [1, ''];
+  if (n < 1 || !rest) return { n: 1, one: text };
+  const deeper = parallelCables(rest);
+  return { n: n * deeper.n, one: deeper.one };
+}
+
+/**
+ * Cables one connection of the wire list stands for. On a star-delta motor the two cables may
+ * be drawn as two connections on one terminal: each is then one cable.
+ */
+export function connectionParallel(symbols: SymbolInstance[], rows: ConnectionRow[]): (r: ConnectionRow) => { n: number; one: string } {
+  const motors = new Set(symbols.filter((s) => s.type === 'motor').map((s) => s.id));
+  const pinKey = (e: WireEndpoint) => `${e.symbolId}:${e.pinId}`;
+  const onPin = new Map<string, number>();
+  for (const e of rows.flatMap((r) => r.ends ?? [])) onPin.set(pinKey(e), (onPin.get(pinKey(e)) ?? 0) + 1);
+  return (r) => {
+    const p = parallelCables(r.wire.cableType);
+    const motor = r.ends?.find((e) => motors.has(e.symbolId));
+    return p.n > 1 && motor ? { ...p, n: Math.max(1, Math.round(p.n / onPin.get(pinKey(motor))!)) } : p;
+  };
 }
 
 export function cableList(project: Project): CableRow[] {
   const cables = new Map<string, Omit<CableRow, 'tag' | 'key'>>();
   project.schematicSheets.forEach((sheet, si) => {
-    for (const r of connectionRows(sheet.symbols, sheet.wires)) {
+    const rows = connectionRows(sheet.symbols, sheet.wires);
+    const parallel = connectionParallel(sheet.symbols, rows);
+    for (const r of rows) {
       const type = r.wire.cableType.trim();
-      if (!isMultiCore(type)) continue;
+      const { n, one } = parallel(r);
+      if (!isMultiCore(one)) continue;
       const [a, b] = [tagOfLabel(r.from), tagOfLabel(r.to)];
       // One cable per pair of devices and cable type, whichever way its wires were drawn;
       // its ends are named as the first wire runs (usually panel → field).
       const [from, to] = [a, b];
       const key = `${[a, b].sort(natural).join('|')}|${type.toUpperCase()}`;
-      const c = cables.get(key) ?? { type, from, to, cores: 0, wireNumbers: [], conductors: [], pages: [], sheetId: sheet.id, wireId: r.wire.id };
+      const c = cables.get(key) ?? { type, count: 0, oneType: one, from, to, cores: 0, wireNumbers: [], conductors: [], pages: [], sheetId: sheet.id, wireId: r.wire.id };
+      if (n > c.count) {
+        c.count = n;
+        c.type = n === parallelCables(type).n ? type : n > 1 ? `${n} cáp ${one}` : one;
+      }
       const conductor = `${r.from} → ${r.to}`;
       if (!c.conductors.includes(conductor)) {
         c.conductors.push(conductor);
@@ -206,15 +249,15 @@ export function cableList(project: Project): CableRow[] {
   return [...cables.entries()].map(([key, c], i) => ({ tag: `-W${i + 1}`, key, ...c, length: lengths[key] }));
 }
 
-/** Total length per cable type (m), for ordering: only cables whose length is typed. */
+/** Number and total length (m) of the cables of each type, for ordering: only those whose length is typed add to the length. */
 export function cableTotals(rows: CableRow[]): { type: string; count: number; length: number; missing: number }[] {
   const by = new Map<string, { type: string; count: number; length: number; missing: number }>();
   for (const r of rows) {
-    const k = r.type.toUpperCase().replace(/\s+/g, '');
-    const t = by.get(k) ?? { type: r.type, count: 0, length: 0, missing: 0 };
-    t.count += 1;
-    if (r.length) t.length += r.length;
-    else t.missing += 1;
+    const k = r.oneType.toUpperCase().replace(/\s+/g, '');
+    const t = by.get(k) ?? { type: r.oneType, count: 0, length: 0, missing: 0 };
+    t.count += r.count;
+    if (r.length) t.length += r.length * r.count;
+    else t.missing += r.count;
     by.set(k, t);
   }
   return [...by.values()].sort((a, b) => a.type.localeCompare(b.type, 'vi', { numeric: true }));
@@ -344,12 +387,14 @@ export function checkProject(project: Project): Issue[] {
   }
 
   // 4. Wires: missing ends, missing numbers, one number on two different connections.
+  const across = numbersAcrossPages();
   sheets.forEach((sheet, si) => {
     const byId = new Map(sheet.symbols.map((s) => [s.id, s]));
     const nets = wireNets(sheet.symbols, sheet.wires);
     const named = netPotentials(sheet.symbols, sheet.wires, nets).names;
     // A wire number may continue through a terminal (U1 in, U1 out): the two sides count as one.
     const root = joinThroughTerminals(sheet, nets);
+    across.addPage(si, sheet, nets, named, root);
     const netOfNumber = new Map<string, string>();
     const reported = new Set<string>();
     for (const w of sheet.wires) {
@@ -370,6 +415,7 @@ export function checkProject(project: Project): Issue[] {
       if (named.has(net)) continue;
       const k = w.number.trim().toUpperCase();
       const group = root(net);
+      across.use(k, si, group, w);
       const first = netOfNumber.get(k);
       if (first === undefined) netOfNumber.set(k, group);
       else if (first !== group && !reported.has(`n:${k}:${group}`)) {
@@ -414,6 +460,26 @@ export function checkProject(project: Project): Issue[] {
       });
     }
   });
+
+  // 4b. One wire number on different circuits of two pages.
+  for (const d of across.duplicates()) {
+    const sheet = sheets[d.second.page];
+    issues.push({
+      level: 'error',
+      rule: 'Trùng số dây',
+      text:
+        `Số dây ${d.second.wire.number} dùng cho 2 mạch khác nhau: trang ${d.first.page + 1} (${connectionText(sheets[d.first.page], d.first.wire)})` +
+        ` và trang ${d.second.page + 1} (${connectionText(sheet, d.second.wire)})`,
+      sheetId: sheet.id,
+      wireId: d.second.wire.id,
+    });
+  }
+
+  // 5b. Motor circuits: breaker, contactor, overload relay or drive that does not fit the motor.
+  for (const { c, r } of sizeProject(project)) {
+    const open = r.overTable && hasNoCable(project, c);
+    for (const text of r.faults) issues.push({ level: open ? 'error' : 'warn', rule: 'Mạch động lực', text, sheetId: c.sheetId, symbolId: c.motor.id });
+  }
 
   // 6. PLC addresses used twice.
   for (const r of plcAddressRows(project)) {
@@ -536,6 +602,65 @@ function joinThroughTerminals(sheet: SchematicSheet, nets: Map<string, string>):
     }
   }
   return find;
+}
+
+/**
+ * Wire numbers compared between pages. Circuits of two pages are one circuit when they
+ * carry the same start / interruption point or PLC address, or end on the same terminal
+ * (-X1:5 drawn on both pages); any other number used on two pages is a duplicate.
+ */
+function numbersAcrossPages() {
+  type Use = { page: number; group: string; wire: Wire };
+  const parent = new Map<string, string>();
+  const find = (k: string): string => {
+    let r = k;
+    while (parent.has(r)) r = parent.get(r)!;
+    return r;
+  };
+  const join = (a: string, b: string) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent.set(rb, ra);
+  };
+  const key = (page: number, group: string) => `n:${page}:${group}`;
+  const uses = new Map<string, Use[]>();
+  return {
+    addPage(page: number, sheet: SchematicSheet, nets: Map<string, string>, named: Map<string, string>, root: (net: string) => string) {
+      for (const [net, name] of named) join(`name:${name.trim().toUpperCase()}`, key(page, root(net)));
+      const byId = new Map(sheet.symbols.map((s) => [s.id, s]));
+      for (const w of sheet.wires) {
+        for (const e of [w.from, w.to]) {
+          const sym = byId.get(e.symbolId);
+          if (!sym || defOf(sym)?.category !== TERMINAL_CATEGORY || !sym.tag.trim() || !sym.spec.trim()) continue;
+          const label = endpointLabel(sheet.symbols, sym.id, e.pinId, SYMBOL_BY_TYPE);
+          join(`terminal:${label.toUpperCase()}`, key(page, root(nets.get(w.id)!)));
+        }
+      }
+    },
+    use(number: string, page: number, group: string, wire: Wire) {
+      const list = uses.get(number) ?? [];
+      if (!list.some((u) => u.page === page && u.group === group)) list.push({ page, group, wire });
+      uses.set(number, list);
+    },
+    /** One pair per number and page (two circuits of one page are reported with that page). */
+    duplicates(): { first: Use; second: Use }[] {
+      const out: { first: Use; second: Use }[] = [];
+      for (const list of uses.values()) {
+        const first = list[0];
+        const seen = new Set<string>();
+        const pages = new Set([first.page]);
+        for (const u of list) {
+          const circuit = find(key(u.page, u.group));
+          if (!seen.has(circuit) && !pages.has(u.page)) {
+            out.push({ first, second: u });
+            pages.add(u.page);
+          }
+          seen.add(circuit);
+        }
+      }
+      return out;
+    },
+  };
 }
 
 /**

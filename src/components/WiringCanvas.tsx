@@ -21,7 +21,7 @@ import { importEma } from '../import/emaImport';
 import { SaveMacroDialog } from './MacroPalette';
 import { findMacro } from '../macros';
 import { usePlacing } from '../placing';
-import { snapTerminalToWire, stripTagsToHide, terminalsAcross, throughAxis, wireSegments } from '../terminalInsert';
+import { isThroughTerminal, snapTerminalToWire, stripTagsToHide, terminalsAcross, wireSegments } from '../terminalInsert';
 import type { SchematicSheet, Wire, WireEndpoint } from '../types';
 
 const GRID_SIZE = SYMBOL_GRID;
@@ -102,6 +102,26 @@ interface GroupDrag {
 const EMPTY_PINS = new Set<string>();
 const noop = () => {};
 
+/** A symbol not on the page yet: on the pointer, or where a dragged line will put it. */
+function GhostSymbol({ type, x, y, rotation, contactImageY }: { type: string; x: number; y: number; rotation: number; contactImageY: number }) {
+  return (
+    <SymbolNode
+      symbol={{ id: 'placing-ghost', type, x, y, rotation, tag: '', spec: '' }}
+      def={SYMBOL_BY_TYPE[type]}
+      contactImageY={contactImageY}
+      selected={false}
+      activePinKey={null}
+      connectedPins={EMPTY_PINS}
+      snapPosition={(px, py) => ({ x: px, y: py })}
+      onSelect={noop}
+      onDragStart={noop}
+      onDragMove={noop}
+      onDragEnd={noop}
+      onPinClick={noop}
+    />
+  );
+}
+
 export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
@@ -168,34 +188,18 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
   /** Terminal strips in a row show their name (-X1) once, at the lowest number. */
   const stripHidden = useMemo(() => stripTagsToHide(sheet.symbols), [sheet.symbols]);
   const insertTerminals = useStore((s) => s.insertTerminals);
-  /** "Cầu đấu hàng loạt": a line dragged across wires puts a terminal on each one. */
-  const [terminalRow, setTerminalRow] = useState(false);
-  const terminalRowRef = useRef(terminalRow);
-  terminalRowRef.current = terminalRow;
   const segments = useMemo(() => wireSegments(sheet.symbols, sheet.wires), [sheet.symbols, sheet.wires]);
-  /** Selected through terminal: a row uses its kind and strip name. */
-  const rowTemplate = useMemo(() => {
+  /** With a terminal on the pointer, a line dragged across wires puts one on each of them. */
+  const rowType = isThroughTerminal(placing) ? placing : null;
+  /** The row goes on with the strip (-X2…) of the selected terminal, when it is the same kind of strip. */
+  const rowStrip = useMemo(() => {
     const sel = selectedIds.length ? sheet.symbols.find((sym) => sym.id === selectedIds[selectedIds.length - 1]) : undefined;
     const def = sel ? SYMBOL_BY_TYPE[sel.type] : undefined;
-    if (!sel || !def?.autoNumberSpec) return null;
-    return { tag: sel.tag, axis: throughAxis(def), type: sel.type };
-  }, [selectedIds, sheet.symbols]);
-  const rowPlacements = (line: { x1: number; y1: number; x2: number; y2: number }) =>
-    terminalsAcross(
-      line,
-      segments,
-      GRID_SIZE,
-      rowTemplate?.axis === 'v' ? rowTemplate.type : 'terminal',
-      rowTemplate?.axis === 'h' ? rowTemplate.type : 'terminal_h',
-    );
-  useEffect(() => {
-    if (!terminalRow) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setTerminalRow(false);
-    };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [terminalRow]);
+    if (!sel || !def?.autoNumberSpec || def.defaultTag !== placingDef?.defaultTag || terminalDevice(sheet.symbols, sel)) return undefined;
+    return sel.tag.trim() || undefined;
+  }, [selectedIds, sheet.symbols, placingDef]);
+  const rowPlacements = (type: string, line: { x1: number; y1: number; x2: number; y2: number }) =>
+    terminalsAcross(line, segments, GRID_SIZE, type, usePlacing.getState().rotation);
 
   const [stage, setStage] = useState<Konva.Stage | null>(null);
   /** Live offset of the symbols being dragged (snapped), for wires/guides that follow them. */
@@ -207,9 +211,11 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
   const stageRefCallback = useCallback((node: Konva.Stage | null) => setStage(node), []);
 
   const pointer = useCanvasPointer(containerRef, view, setView, (rect, crossing, additive) => {
-    if (terminalRowRef.current) {
-      const placements = rowPlacements(rect);
-      if (placements.length) insertTerminals(sheet.id, placements, rowTemplate?.tag);
+    if (rowType) {
+      const placements = rowPlacements(rowType, rect);
+      if (placements.length) insertTerminals(sheet.id, placements, rowStrip);
+      // A click with an unsteady hand: still a click.
+      else if (Math.hypot(rect.x2 - rect.x1, rect.y2 - rect.y1) < GRID_SIZE) placeSymbolAt(rowType, { x: rect.x1, y: rect.y1 });
       return;
     }
     const hits = sheet.symbols
@@ -466,14 +472,14 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
     const def = SYMBOL_BY_TYPE[type];
     if (!def) return;
     // A terminal dropped on (or next to) a wire goes onto it and cuts it.
+    const rot = usePlacing.getState().type === type ? usePlacing.getState().rotation : 0;
     if (def.autoNumberSpec) {
-      const onWire = snapTerminalToWire(type, pos, segments, GRID_SIZE);
+      const onWire = snapTerminalToWire(type, pos, segments, GRID_SIZE, rot);
       if (onWire) {
         insertTerminals(sheet.id, [onWire]);
         return;
       }
     }
-    const rot = usePlacing.getState().type === type ? usePlacing.getState().rotation : 0;
     const snapped = snapSymbolPosition(def, rot, pos.x - def.width / 2, pos.y - def.height / 2, GRID_SIZE);
     addSymbol(sheet.id, type, snapped.x, snapped.y, rot);
   }
@@ -483,8 +489,8 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
       : null;
 
   let hint = '';
-  if (terminalRow)
-    hint = `Cầu đấu hàng loạt: kéo một đường cắt qua các dây (từ chỗ trống) · dải ${rowTemplate?.tag || '-X1'}${rowTemplate ? ' (theo cầu đấu đang chọn)' : ''} · Esc để thoát`;
+  if (rowType && placingDef)
+    hint = `Đang đặt "${placingDef.label}": giữ chuột kéo cắt ngang các dây, mỗi dây tự có một cầu đấu (dải ${rowStrip ?? placingDef.defaultTag}, số tăng dần) · bấm để đặt từng cái · Esc hoặc chuột phải để thôi`;
   else if (placingDef)
     hint = `Đang đặt "${placingDef.label}": bấm lên bản vẽ để đặt, bấm tiếp để đặt thêm · Tab xoay 90° · Esc hoặc chuột phải để thôi`;
   else if (pendingWire) hint = 'Đang nối dây: bấm vào chân đích (tự bắt điểm gần nhất) · Esc để hủy';
@@ -509,7 +515,7 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
         }
         const partKey = e.dataTransfer.getData('part-key');
         if (partKey) {
-          // Manufacturer part: a black box with all its connection points, top-left at the drop.
+          // Manufacturer part: its symbols (or a black box with all its connection points), top-left at the drop.
           const at = pointer.toLocal(e.clientX, e.clientY);
           useStore.getState().insertPart(sheet.id, partKey, Math.round(at.x / GRID_SIZE) * GRID_SIZE, Math.round(at.y / GRID_SIZE) * GRID_SIZE);
           return;
@@ -566,14 +572,6 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
           label={`Tự nối dây: ${autoConnect ? 'Bật' : 'Tắt'}`}
           tip="Tự động nối hai chân đối diện nhau trên cùng một đường thẳng (như EPLAN autoconnect)"
           onClick={() => setAutoConnect(!autoConnect)}
-        />
-        <IconButton
-          icon="terminals"
-          className={terminalRow ? 'on' : ''}
-          aria-pressed={terminalRow}
-          label="Cầu đấu hàng loạt"
-          tip="Kéo một đường cắt ngang các dây: mỗi dây được chèn một cầu đấu, đánh số liên tiếp (Esc để thoát)"
-          onClick={() => setTerminalRow(!terminalRow)}
         />
         <IconButton icon="fit" label="Vừa trang" tip="Xem vừa toàn bộ trang trên màn hình" onClick={() => setView(fitView(size.width, size.height, geom))} />
         <span className="tools-sep" />
@@ -663,7 +661,8 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
         <Layer listening={false}>
           <SheetFrame geom={geom} template={titleTemplate} values={titleValuesOfSheet} />
         </Layer>
-        <Layer>
+        {/* With a terminal on the pointer, the cut line may start anywhere: on a wire or a symbol too. */}
+        <Layer listening={!rowType}>
           {routedWires.map(({ wire, points }) => {
             const label = wireNumberLabel(points);
             const isSelected = selection?.kind === 'wire' && selection.id === wire.id;
@@ -713,7 +712,7 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
             ))}
           </Layer>
         )}
-        <Layer>
+        <Layer listening={!rowType}>
           {liveSymbols.map((symbol) => {
             const def = defOf(symbol);
             if (!def) return null;
@@ -774,39 +773,26 @@ export function WiringCanvas({ sheet }: { sheet: SchematicSheet }) {
             );
           })}
         </Layer>
-        {placingDef && ghost && (
+        {placingDef && ghost && !(rowType && marquee) && (
           <Layer listening={false} opacity={0.45}>
-            <SymbolNode
-              symbol={{ id: 'placing-ghost', type: placingDef.type, x: ghost.x, y: ghost.y, rotation: placingRot, tag: '', spec: '' }}
-              def={placingDef}
-              contactImageY={geom.contactImageY}
-              selected={false}
-              activePinKey={null}
-              connectedPins={EMPTY_PINS}
-              snapPosition={(x, y) => ({ x, y })}
-              onSelect={noop}
-              onDragStart={noop}
-              onDragMove={noop}
-              onDragEnd={noop}
-              onPinClick={noop}
-            />
+            <GhostSymbol type={placingDef.type} x={ghost.x} y={ghost.y} rotation={placingRot} contactImageY={geom.contactImageY} />
           </Layer>
         )}
         {pendingWire && wireStart && (
           <WirePreview stage={stage} from={wireStart} pins={wireTargets} grid={GRID_SIZE} onTarget={onSnapTarget} />
         )}
-        {marquee && terminalRow && (
+        {marquee && rowType && (
           <Layer listening={false}>
             <Line points={[marquee.x1, marquee.y1, marquee.x2, marquee.y2]} stroke="#dc2626" strokeWidth={1.5 / view.scale} dash={[6 / view.scale, 4 / view.scale]} />
-            {rowPlacements(marquee).map((p, i) => {
-              const d = SYMBOL_BY_TYPE[p.type];
-              return (
-                <Circle key={i} x={p.x + (d?.width ?? 0) / 2} y={p.y + (d?.height ?? 0) / 2} radius={6} stroke="#dc2626" strokeWidth={1.5} />
-              );
-            })}
+            {rowPlacements(rowType, marquee).map((p) => (
+              <Group key={`${p.x},${p.y}`}>
+                <GhostSymbol type={p.type} x={p.x} y={p.y} rotation={p.rotation} contactImageY={geom.contactImageY} />
+                <Circle x={p.x + SYMBOL_BY_TYPE[p.type].width / 2} y={p.y + SYMBOL_BY_TYPE[p.type].height / 2} radius={8} stroke="#dc2626" strokeWidth={1.5} />
+              </Group>
+            ))}
           </Layer>
         )}
-        {marqueeBox && !terminalRow && (
+        {marqueeBox && !rowType && (
           <Layer listening={false}>
             <Rect
               {...marqueeBox}

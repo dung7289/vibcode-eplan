@@ -5,6 +5,7 @@ import { SymbolThumb } from './SymbolThumb';
 import { PartPalette } from './PartPalette';
 import { MacroPalette } from './MacroPalette';
 import { usePlacing } from '../placing';
+import { isThroughTerminal } from '../terminalInsert';
 
 const OFFERED = SYMBOL_LIBRARY.filter((s) => !s.hidden);
 const CATEGORIES = Array.from(new Set(OFFERED.map((s) => s.category)));
@@ -19,6 +20,10 @@ function startDrag(e: React.DragEvent, s: SymbolDef) {
   e.dataTransfer.setData('symbol-type', s.type);
   e.dataTransfer.effectAllowed = 'copy';
 }
+
+/** What a click on the tile is for. */
+const tipOf = (s: SymbolDef) =>
+  `${s.label} · ${isThroughTerminal(s.type) ? 'bấm rồi kéo cắt ngang các dây: mỗi dây một cầu đấu' : 'bấm để đặt nhiều lần'}`;
 
 /** One palette group: small tiles (connection points), pictures or names. Click picks it for placing. */
 function PaletteGroup({ cat, items, view }: { cat: string; items: SymbolDef[]; view: View }) {
@@ -40,7 +45,7 @@ function PaletteGroup({ cat, items, view }: { cat: string; items: SymbolDef[]; v
       {tiles ? (
         <div className="palette-tiles">
           {items.map((s) => (
-            <div key={s.type} className={cls('palette-tile', s)} title={`${s.label} · bấm để đặt nhiều lần`} {...pick(s)}>
+            <div key={s.type} className={cls('palette-tile', s)} title={tipOf(s)} {...pick(s)}>
               {s.icon}
             </div>
           ))}
@@ -48,7 +53,7 @@ function PaletteGroup({ cat, items, view }: { cat: string; items: SymbolDef[]; v
       ) : view === 'icon' ? (
         <div className="palette-icons">
           {items.map((s) => (
-            <div key={s.type} className={cls('palette-icon', s)} title={`${s.label} · bấm để đặt nhiều lần`} {...pick(s)}>
+            <div key={s.type} className={cls('palette-icon', s)} title={tipOf(s)} {...pick(s)}>
               <SymbolThumb def={s} />
               <span>{s.label}</span>
             </div>
@@ -56,7 +61,7 @@ function PaletteGroup({ cat, items, view }: { cat: string; items: SymbolDef[]; v
         </div>
       ) : (
         items.map((s) => (
-          <div key={s.type} className={cls('palette-item', s)} {...pick(s)}>
+          <div key={s.type} className={cls('palette-item', s)} title={tipOf(s)} {...pick(s)}>
             {s.label}
           </div>
         ))

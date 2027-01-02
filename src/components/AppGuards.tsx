@@ -1,7 +1,7 @@
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, useState, type ErrorInfo, type ReactNode } from 'react';
 import { useStore } from '../store';
 import { undo, useHistory } from '../history';
-import { exportBackup, newProject, takeBackProject, useSaveStatus } from '../persistence/projectSync';
+import { exportBackup, newProject, resolveConflict, takeBackProject, useSaveStatus } from '../persistence/projectSync';
 
 interface BoundaryState {
   error: Error | null;
@@ -98,6 +98,68 @@ export function TabTakenOverlay() {
         <div className="modal-actions">
           <button className="primary" onClick={() => void takeBackProject()}>
             Làm việc ở tab này (tải bản mới nhất)
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const when = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? 'không rõ'
+    : d.toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+};
+
+/**
+ * The project was changed here and, in the shared folder, by another computer. Nothing is
+ * written to the folder until the user says which version goes on; the other one is kept as a
+ * separate project.
+ */
+export function FolderConflictDialog() {
+  const conflict = useSaveStatus((s) => s.conflict);
+  const name = useStore((s) => s.project.name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (!conflict) return null;
+
+  async function choose(keep: 'folder' | 'local') {
+    setBusy(true);
+    setError('');
+    try {
+      await resolveConflict(keep);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop tab-taken">
+      <div className="modal">
+        <h3>Dự án đã được sửa ở máy khác</h3>
+        <p>
+          File <b>{conflict.fileName}</b> trong thư mục chung vừa được máy khác lưu, trong khi <b>{name}</b> ở máy này cũng có thay
+          đổi. Phần mềm <b>chưa ghi đè</b> lên file đó.
+        </p>
+        <ul>
+          <li>
+            Bản trong thư mục: lưu lúc <b>{when(conflict.folderAt)}</b>
+          </li>
+          <li>
+            Bản đang mở ở máy này: lưu lúc <b>{when(conflict.localAt)}</b>
+          </li>
+        </ul>
+        <p>Chọn bản để làm việc tiếp. Bản còn lại được giữ thành một dự án riêng trong danh sách Dự án, không bản nào bị mất.</p>
+        {error && <p className="toolbar-error">⚠ {error}</p>}
+        <div className="modal-actions">
+          <button disabled={busy} onClick={() => void choose('local')}>
+            Dùng bản đang mở
+          </button>
+          <button className="primary" disabled={busy} onClick={() => void choose('folder')}>
+            Dùng bản trong thư mục
           </button>
         </div>
       </div>

@@ -1,12 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useStore } from '../store';
 import type { LibraryPart } from '../types';
-import { builtinParts, useGlobalParts } from '../partLibrary';
-import { S7_MODULES, s7Module } from '../data/s71200Parts';
+import { useGlobalParts } from '../partLibrary';
+import { builtinCatalogues } from '../data/builtinParts';
 import { PartLibraryDialog } from './PartLibraryDialog';
-
-/** Groups of the ready-made S7-1200 parts, in the order of the catalogue ("CPU", "DI", … "G2 · CPU"). */
-const S7_GROUP_NAMES = [...new Set(S7_MODULES.map((m) => m.group))];
 
 type Origin = 'project' | 'global' | 'builtin';
 const ORIGIN: Record<Origin, string> = {
@@ -17,8 +14,8 @@ const ORIGIN: Record<Origin, string> = {
 
 /**
  * "Thiết bị hãng" section of the palettes: the parts of the project library, then those of
- * the global one, then the ready-made S7-1200 modules by group, dragged onto the drawing
- * ('part-key').
+ * the global one, then the ready-made ones by catalogue (Siemens S7-1200, LS MCCB…) and group,
+ * dragged onto the drawing ('part-key').
  */
 export function PartPalette({ target }: { target: 'wiring' | 'panel' }) {
   const projectParts = useStore((s) => s.project.partLibrary);
@@ -44,10 +41,12 @@ export function PartPalette({ target }: { target: 'wiring' | 'panel' }) {
     return words.every((w) => text.includes(w));
   };
   const shown = parts.filter(({ part }) => matches(part));
-  const builtin = S7_GROUP_NAMES.map((name) => ({
-    name,
-    parts: builtinParts().filter((p) => s7Module(p.key)?.group === name && matches(p, name)),
-  })).filter((g) => g.parts.length);
+  const count = (groups: { parts: LibraryPart[] }[]) => groups.reduce((n, g) => n + g.parts.length, 0);
+  const builtin = builtinCatalogues()
+    .map((c) => ({ ...c, groups: c.groups.map((g) => ({ ...g, parts: q ? g.parts.filter((p) => matches(p, `${c.title} ${g.name}`)) : g.parts })).filter((g) => g.parts.length) }))
+    .filter((c) => c.groups.length);
+  // A search opens the groups, unless there are too many parts to go through anyway.
+  const openAll = !!q && count(builtin.flatMap((c) => c.groups)) <= 150;
 
   function toggleGroup(name: string) {
     const next = new Set(openGroups);
@@ -107,21 +106,35 @@ export function PartPalette({ target }: { target: 'wiring' | 'panel' }) {
       {showLib && <PartLibraryDialog onClose={() => setShowLib(false)} />}
       {open && (
         <>
-          <input className="palette-search" placeholder="Tìm mã, hãng, loại… (vd: 1223 relay)" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="palette-search" placeholder="Tìm mã, hãng, loại… (vd: abn103 75a)" value={query} onChange={(e) => setQuery(e.target.value)} />
           {parts.length === 0 && !q && <p className="palette-hint">Bấm "Thư viện…" để nhập thêm linh kiện từ file .edz của hãng.</p>}
           {shown.map(({ part, origin }) => item(part, origin))}
-          {builtin.length > 0 && <div className="builtin-title">Có sẵn: Siemens S7-1200</div>}
-          {builtin.map((g) => {
-            const isOpen = !!q || openGroups.has(g.name);
+          {builtin.map((c) => {
+            const listOpen = !!q || openGroups.has(c.title);
             return (
-              <div key={g.name}>
-                <div className="builtin-group" onClick={() => toggleGroup(g.name)}>
+              <div key={c.title}>
+                <div className="builtin-title" onClick={() => toggleGroup(c.title)}>
                   <span>
-                    {isOpen ? '▾' : '▸'} {g.name}
+                    {listOpen ? '▾' : '▸'} {c.title}
                   </span>
-                  <span className="palette-dim">{g.parts.length}</span>
+                  <span className="palette-dim">{count(c.groups)}</span>
                 </div>
-                {isOpen && g.parts.map((p) => item(p, 'builtin'))}
+                {listOpen &&
+                  c.groups.map((g) => {
+                    const key = `${c.title}|${g.name}`;
+                    const isOpen = openAll || openGroups.has(key);
+                    return (
+                      <div key={key}>
+                        <div className="builtin-group" onClick={() => toggleGroup(key)}>
+                          <span>
+                            {isOpen ? '▾' : '▸'} {g.name}
+                          </span>
+                          <span className="palette-dim">{g.parts.length}</span>
+                        </div>
+                        {isOpen && g.parts.map((p) => item(p, 'builtin'))}
+                      </div>
+                    );
+                  })}
               </div>
             );
           })}

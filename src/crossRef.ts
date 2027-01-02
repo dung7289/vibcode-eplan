@@ -155,22 +155,29 @@ function relayIndex(r: { top: string; bottom: string }): number {
  * 2-10, 3-11, 4-12; contact k is used up as NO by its 4+k and as NC by its k.
  * An overload relay's contacts are 95-96 (NC) and 97-98 (NO).
  * `used`: connection point numbers already used on the device (both ends of each contact).
+ * `maker`: the numbers printed on the real device; they are handed out first, contacts
+ * beyond them (an add-on block) by the rule above.
  */
-export function freeContactLabels(coilType: string, kind: 'no' | 'nc', used: string[], count = 1): [string, string][] {
+export function freeContactLabels(
+  coilType: string,
+  kind: 'no' | 'nc',
+  used: string[],
+  count = 1,
+  maker?: { no: [string, string][]; nc: [string, string][] },
+): [string, string][] {
   if (coilType === 'thermal_relay') {
     const pair: [string, string] = kind === 'nc' ? ['95', '96'] : ['97', '98'];
     return Array.from({ length: count }, () => pair);
   }
   const out: [string, string][] = [];
   if (coilType === 'relay_coil') {
-    const taken = new Set(used);
-    for (let k = 1; k <= RELAY_CONTACTS && out.length < count; k++) {
-      const pair = relayPair(kind, k);
-      if (!taken.has(pair[0])) out.push(pair);
-    }
-    return out;
+    // A relay has the contacts it is made with, no add-on blocks.
+    const pairs = maker?.[kind] ?? Array.from({ length: RELAY_CONTACTS }, (_, i) => relayPair(kind, i + 1));
+    return pairs.filter(([top]) => !used.includes(top)).slice(0, count);
   }
-  const taken = new Set(used.map(sequenceOf).filter((s): s is number => s !== null));
+  if (maker) out.push(...maker[kind].filter(([top]) => !used.includes(top)).slice(0, count));
+  const printed = maker ? [...maker.no, ...maker.nc].flat() : [];
+  const taken = new Set([...used, ...printed].map(sequenceOf).filter((s): s is number => s !== null));
   for (let s = 1; s <= 9 && out.length < count; s++) {
     if (taken.has(s)) continue;
     taken.add(s);
@@ -251,7 +258,7 @@ export function buildCrossRefs(sheets: SchematicSheet[]): CrossRefs {
     if (used.main < capacity.main) for (const [top, bottom] of MAIN_FREE) rows.main.push({ kind: 'main', top, bottom });
     const labels = [...rows.no, ...rows.nc].flatMap((r) => [r.top, r.bottom]);
     for (const kind of ['no', 'nc'] as const) {
-      const free = freeContactLabels(coil.sym.type, kind, labels, Math.max(0, capacity[kind] - used[kind]));
+      const free = freeContactLabels(coil.sym.type, kind, labels, Math.max(0, capacity[kind] - used[kind]), coil.sym.auxContacts?.pairs);
       for (const [top, bottom] of free) {
         labels.push(top, bottom);
         rows[kind].push({ kind, top, bottom });
@@ -339,5 +346,5 @@ export function freeContactPairs(sheets: SchematicSheet[], tag: string, kind: Co
   const labels = all
     .filter((s) => s.id !== exceptId && (contactKind(s.type) === 'no' || contactKind(s.type) === 'nc'))
     .flatMap((s) => contactPairs(s).flat());
-  return freeContactLabels(coil.type, kind, labels, count ?? Math.max(1, capacityOf(coil)[kind]));
+  return freeContactLabels(coil.type, kind, labels, count ?? Math.max(1, capacityOf(coil)[kind]), coil.auxContacts?.pairs);
 }

@@ -21,6 +21,9 @@ export const useHistory = create<History>(() => ({ past: [], future: [] }));
 let lastChange = 0;
 /** Set while undo / redo puts a project back, so that change is not recorded. */
 let restoring = false;
+/** The project of the last recorded change, and whether that change started a new step. */
+let seen: Project | null = null;
+let seenIsStep = false;
 
 useStore.subscribe((state, prev) => {
   if (state.project === prev.project || restoring) return;
@@ -29,9 +32,19 @@ useStore.subscribe((state, prev) => {
     lastChange = 0;
     return;
   }
+  // The layout sync and the cable sizing change the project from inside a store listener, so
+  // the same new project is reported twice: first for their follow-up, then for the change that
+  // caused it. Only the second one knows the project before the whole change.
+  if (state.project === seen) {
+    if (!seenIsStep) return;
+    useHistory.setState({ past: [...useHistory.getState().past.slice(0, -1), prev.project] });
+    return;
+  }
+  seen = state.project;
   const now = Date.now();
   const merge = now - lastChange < MERGE_MS;
   lastChange = now;
+  seenIsStep = !merge;
   if (merge) {
     if (useHistory.getState().future.length) useHistory.setState({ future: [] });
     return;
@@ -58,6 +71,7 @@ function restore(project: Project) {
   } finally {
     restoring = false;
     lastChange = 0;
+    seen = null;
   }
 }
 

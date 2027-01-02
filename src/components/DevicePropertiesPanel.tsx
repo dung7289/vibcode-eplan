@@ -140,7 +140,7 @@ export function DevicePropertiesPanel({ panelId }: { panelId: string }) {
               <input value={device.tag} onChange={(e) => updateDevice(panelId, device.id, { tag: e.target.value })} />
             </div>
           )}
-          <PartPicker value={device.part} onChange={(key) => assignPart({ kind: 'device', panelId, id: device.id }, key)} />
+          <PartPicker type={device.type} layout value={device.part} onChange={(key) => assignPart({ kind: 'device', panelId, id: device.id }, key)} />
           {device.part && !NO_GRAPHIC.has(def.body ?? '') && (
             <div className="field">
               <label>Hình trên layout</label>

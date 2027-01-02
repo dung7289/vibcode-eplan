@@ -30,7 +30,7 @@ npm test         # kiểm thử tự động: đánh số, tham chiếu chéo, t
 - Tự đánh mã thiết bị (-Q1, -K1…) và số dây theo quy tắc riêng: theo trang, theo cột…
 - Tham chiếu chéo cuộn hút và tiếp điểm, điểm ngắt và điện thế, black box, điểm PLC.
 - Trang được xếp thành cây thư mục, có số thứ tự và tên bản vẽ. Mỗi trang chọn được khổ giấy.
-- Tính cáp động lực theo bảng chọn thiết bị (Schneider / Moeller).
+- Tính cáp động lực theo bảng chọn thiết bị (Schneider / Moeller), kèm bảng đầu cos (loại, số lượng) theo cỡ dây và cực đấu thiết bị.
 - **Mạch mẫu**: nhóm đầu tiên ở cột ký hiệu có sẵn mạch khởi động trực tiếp, biến tần, chạy/dừng. Chọn một cụm ký hiệu rồi bấm **Lưu mạch mẫu** để dùng lại ở dự án khác; khi chèn, mã thiết bị và số dây tự đánh tiếp. Mạch mẫu xuất/nhập được ra file `.json` để chép sang máy khác.
 - **Dự án mẫu** khi bấm *Mới*: tủ bơm cơ bản (trang Cấp nguồn, Động lực, Điều khiển, PLC, có sẵn mạch và tủ 800×600 với ray DIN, máng) hoặc chỉ chia trang.
 - Thư viện linh kiện hãng: nhập file EPLAN `.edz` / `.xml`, và hình mặt trước thiết bị từ file DXF của hãng.
@@ -70,6 +70,7 @@ Server chỉ nghe ở `ws://127.0.0.1:7357` (máy này), chỉ nhận trang ch�
 
 - Dự án được **tự động lưu trong trình duyệt** sau mỗi thay đổi.
 - Nên vào **📂 Dự án → chọn thư mục lưu**. Khi đó mỗi lần lưu, dự án được ghi thêm thành file `.json` trong thư mục đó, và bạn sao lưu được bằng OneDrive, Google Drive, USB…
+- Hai máy dùng chung thư mục đó: phần mềm tự mở bản mới hơn. Nếu cả hai máy cùng sửa, phần mềm không ghi đè mà hỏi dùng bản nào, bản còn lại được giữ thành dự án riêng.
 - Chưa chọn thư mục thì phần mềm hiện nút **⚠ Nên sao lưu** khi đã quá 7 ngày chưa tải bản `.json`.
 - Mở một file `.json` trùng với dự án đang có trong máy: phần mềm hỏi trước, mặc định là **mở thành bản sao**, để không ghi đè nhầm bản mới hơn.
 - Mở cùng một dự án ở hai tab: tab mở sau giữ quyền sửa. Tab cũ ngừng lưu để hai tab không ghi đè lẫn nhau.

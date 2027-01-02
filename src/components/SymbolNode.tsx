@@ -320,8 +320,9 @@ function PotentialLabel({
 }
 
 /** Where to write a connection point designation so it sits beside the lead, EPLAN style. */
-function pinLabelProps(pin: Pin, def: SymbolDef) {
-  const w = 22;
+function pinLabelProps(pin: Pin, def: SymbolDef, label: string) {
+  // Three letters fit in 22; a longer one gets room to the side instead of going on a second line.
+  const w = Math.max(22, label.length * 7);
   if (pin.y <= 0) return { x: pin.x - w - 2, y: pin.y + 3, width: w, align: 'right' as const };
   if (pin.y >= def.height) return { x: pin.x - w - 2, y: pin.y - 11, width: w, align: 'right' as const };
   if (pin.x <= 0) return { x: pin.x + 2, y: pin.y - 11, width: w, align: 'left' as const };
@@ -526,7 +527,7 @@ export function SymbolNode({
           // A linked PLC point shows the card's terminal number (4) at its first pin.
           const label = linked && pin.id === def.pins[0].id ? linked.spec : getPinLabel(symbol, def, pin.id);
           if (!label) return null;
-          return <UprightText turn={symbol.rotation} key={`l-${pin.id}`} {...pinLabelProps(pin, def)} listening={false} text={label} fontSize={8} fontFamily="Arial" fill={ink} />;
+          return <UprightText turn={symbol.rotation} key={`l-${pin.id}`} {...pinLabelProps(pin, def, label)} listening={false} text={label} fontSize={8} fontFamily="Arial" fill={ink} />;
         })}
         {def.pins.map((pin) => {
           const key = `${symbol.id}:${pin.id}`;

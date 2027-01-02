@@ -4,7 +4,8 @@ import { computeBom } from '../bom';
 import { connectionRows } from '../connections';
 import { plcAddressRows, STATUS_LABEL } from '../plcList';
 import { cableList, cableTotals, checkProject, LEVEL_LABEL, terminalDiagram } from '../reports';
-import { computeAccessories } from '../accessories';
+import { accessorySettings, computeAccessories } from '../accessories';
+import { computePowerLugs, placesText, terminalText } from '../lugs';
 import { estimateSheetRows } from './estimate';
 
 /** Sheet from rows where strings starting with "=" are formulas. */
@@ -55,6 +56,22 @@ export function exportProjectToExcel(project: Project): void {
     const aSheet = XLSX.utils.json_to_sheet(aRows, { header: aHeader });
     aSheet['!cols'] = [44, 8, 10, 30, 36].map((wch) => ({ wch }));
     XLSX.utils.book_append_sheet(wb, aSheet, 'Vật tư phụ');
+  }
+
+  // Lugs of the power circuits, then the terminals they were chosen for.
+  const sparePct = accessorySettings(project).sparePct;
+  const lugs = computePowerLugs(project, sparePct);
+  if (lugs.rows.length) {
+    const lSheet = XLSX.utils.aoa_to_sheet([
+      ['Loại đầu cos', 'Tên', 'Dây (mm²)', 'Cần (cái)', `Đặt mua (+${sparePct}%)`, 'Dùng ở'],
+      ...lugs.rows.map((r) => [r.code, r.name, r.mm2, r.qty, r.order, placesText(r)]),
+      [],
+      ['Thiết bị', 'Mã / thông số', 'Cực đấu', 'Đầu cos', 'Ký hiệu', 'Căn cứ'],
+      ...lugs.terminals.map((t) => [t.device + (t.pe ? ' (cực PE)' : ''), t.model, terminalText(t.terminal), t.lugs.join(', '), t.tags.join(', '), (t.terminal.assumed ? 'GIẢ ĐỊNH. ' : '') + t.terminal.source]),
+      ...(lugs.warnings.length + lugs.notes.length ? [[], ['Lưu ý'], ...[...lugs.warnings, ...lugs.notes].map((w) => [w])] : []),
+    ]);
+    lSheet['!cols'] = [20, 50, 26, 16, 18, 60].map((wch) => ({ wch }));
+    XLSX.utils.book_append_sheet(wb, lSheet, 'Đầu cos');
   }
 
   // Bill of quantities in the estimate layout: prices to fill in, amounts by formula.
@@ -109,7 +126,7 @@ export function exportProjectToExcel(project: Project): void {
 
   // Cable list: multi-core cables with the lengths typed in the app (empty = to measure on site).
   const cables = cableList(project);
-  const cHeader = ['Mã cáp', 'Loại cáp', 'Từ', 'Đến', 'Số lõi dùng', 'Số dây', 'Lõi đấu', 'Trang', 'Chiều dài (m)'];
+  const cHeader = ['Mã cáp', 'Loại cáp', 'Từ', 'Đến', 'Số lõi dùng', 'Số dây', 'Lõi đấu', 'Trang', 'Dài 1 sợi (m)'];
   const cRows = cables.map((r) => ({
     'Mã cáp': r.tag,
     'Loại cáp': r.type,
@@ -119,7 +136,7 @@ export function exportProjectToExcel(project: Project): void {
     'Số dây': r.wireNumbers.join(', '),
     'Lõi đấu': r.conductors.join('; '),
     'Trang': r.pages.join(', '),
-    'Chiều dài (m)': r.length ?? '',
+    'Dài 1 sợi (m)': r.length ?? '',
   }));
   const cSheet = XLSX.utils.json_to_sheet(cRows, { header: cHeader });
   cSheet['!cols'] = [8, 16, 12, 12, 10, 18, 50, 8, 12].map((wch) => ({ wch }));

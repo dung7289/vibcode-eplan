@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { v4 as uuid } from 'uuid';
 import type {
   AccessorySettings,
+  LugSettings,
   ActiveTab,
   DeviceInstance,
   DimRef,
@@ -27,11 +28,12 @@ import { DEFAULT_CABLE, applyPowerCables } from './powerCable';
 import type { TerminalPlacement } from './terminalInsert';
 import type { CircuitMacro } from './macros';
 import { accessorySettings } from './accessories';
+import { lugSettings } from './lugs';
 import { isStaged, moveToMount, syncLayout } from './layoutSync';
 import { deviceMount, mountOf } from './panelArrange';
 import { applySections } from './panelSections';
 import { nextStarts, plcAddress, type PlcStarts } from './plcAddress';
-import { findPart, partDeviceType, partLetter, partSymbols, withProjectPart } from './partLibrary';
+import { findPart, partDeviceType, partLetter, givePart, partPatch, partSymbols, withProjectPart } from './partLibrary';
 import { boardSpot, withBoards } from './s7Boards';
 import {
   createSymbolNamer,
@@ -122,6 +124,8 @@ interface Store {
   insertTerminals: (sheetId: string, placements: TerminalPlacement[], tag?: string) => void;
   moveSymbols: (sheetId: string, ids: string[], dx: number, dy: number) => void;
   updateSymbol: (sheetId: string, id: string, patch: Partial<SymbolInstance>) => void;
+  /** New terminal number per symbol id (one undo step). */
+  setTerminalNumbers: (sheetId: string, numbers: Record<string, string>) => void;
   /** Turns each symbol 90° clockwise about its own centre (one undo step). */
   rotateSymbols: (sheetId: string, ids: string[]) => void;
   /** PLC card: number again the address of its points from these start bytes (I8.0 → 8). */
@@ -140,6 +144,7 @@ interface Store {
   /** Length of one cable of the cable list (m); undefined clears it. */
   setCableLength: (key: string, meters: number | undefined) => void;
   setAccessories: (patch: Partial<AccessorySettings>) => void;
+  setLugs: (patch: Partial<LugSettings>) => void;
   /** Title block templates of the project, the default one, and the field values. */
   setTitleBlock: (patch: Partial<Pick<Project, 'titleBlocks' | 'titleBlockId' | 'titleInfo' | 'revisions'>>) => void;
   /** Title block template of one page (undefined = the project's). */
@@ -174,11 +179,14 @@ interface Store {
    * the part and every device of it take that footprint.
    */
   setPartGraphic: (key: string, graphic: PartGraphic | undefined, size?: { widthMm: number; heightMm: number }) => void;
-  /** Put manufacturer part `key` on a diagram page: a black box with its connection points. */
+  /** Put manufacturer part `key` on a diagram page: its own symbols, or a black box with its connection points. */
   insertPart: (sheetId: string, key: string, x: number, y: number) => void;
   /** Put manufacturer part `key` in a panel at its real size. */
   addPartDevice: (panelId: string, key: string, xMm: number, yMm: number) => void;
-  /** Make a diagram symbol / layout device this manufacturer part (undefined = none). */
+  /**
+   * Make a diagram symbol / layout device this manufacturer part (undefined = none). The other
+   * symbols of the same device (contactor: main contacts and coil) follow.
+   */
   assignPart: (target: { kind: 'symbol'; sheetId: string; id: string } | { kind: 'device'; panelId: string; id: string }, key: string | undefined) => void;
 
   /** Copy the selection (of the active tab) to the clipboard. */
@@ -665,7 +673,7 @@ export const useStore = create<Store>((set) => ({
       for (const p of placements) {
         const def = SYMBOL_BY_TYPE[p.type];
         if (!def) continue;
-        const sym: SymbolInstance = { id: uuid(), type: p.type, x: p.x, y: p.y, rotation: 0, tag: strip, spec: namer.spec(def, strip) };
+        const sym: SymbolInstance = { id: uuid(), type: p.type, x: p.x, y: p.y, rotation: p.rotation, tag: strip, spec: namer.spec(def, strip) };
         added.push(sym);
         pinOf.set(p, sym.id);
       }
@@ -729,6 +737,14 @@ export const useStore = create<Store>((set) => ({
         const symbols = before && patch.tag !== undefined ? renameBoxContents(sh.symbols, before, patch.tag) : sh.symbols;
         return { ...sh, symbols: symbols.map((sym) => (sym.id === id ? { ...sym, ...patch } : sym)) };
       }),
+    ),
+
+  setTerminalNumbers: (sheetId, numbers) =>
+    set((s) =>
+      changeSheet(s, sheetId, (sh) => ({
+        ...sh,
+        symbols: sh.symbols.map((sym) => (numbers[sym.id] !== undefined ? { ...sym, spec: numbers[sym.id] } : sym)),
+      })),
     ),
 
   rotateSymbols: (sheetId, ids) =>
@@ -874,6 +890,7 @@ export const useStore = create<Store>((set) => ({
       return { project: { ...s.project, cableLengths: lengths } };
     }),
 
+  setLugs: (patch) => set((s) => ({ project: { ...s.project, lugs: { ...lugSettings(s.project), ...patch } } })),
   setAccessories: (patch) =>
     set((s) => ({ project: { ...s.project, accessories: { ...accessorySettings(s.project), ...patch } } })),
 
@@ -964,10 +981,16 @@ export const useStore = create<Store>((set) => ({
       const part = findPart(s.project, key);
       const st = { ...s, project: withProjectPart(s.project, key) };
       if (target.kind === 'symbol') {
-        return changeSheet(st, target.sheetId, (sh) => ({
-          ...sh,
-          symbols: sh.symbols.map((sym) => (sym.id === target.id ? { ...sym, part: part?.key } : sym)),
-        }));
+        const own = s.project.schematicSheets.find((sh) => sh.id === target.sheetId)?.symbols.find((sym) => sym.id === target.id);
+        if (!own) return {};
+        const tag = own.tag.trim();
+        const follows = (sym: SymbolInstance) =>
+          sym.id === own.id ||
+          (!!tag && sym.tag.trim() === tag && ((!!own.part && sym.part === own.part) || Object.keys(partPatch(part, sym.type)).length > 0));
+        const schematicSheets = st.project.schematicSheets.map((sh) =>
+          sh.symbols.some(follows) ? { ...sh, symbols: sh.symbols.map((sym) => (follows(sym) ? givePart(sym, part) : sym)) } : sh,
+        );
+        return { project: { ...st.project, schematicSheets } };
       }
       return changePanel(st, target.panelId, (p) => ({
         ...p,

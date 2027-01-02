@@ -97,14 +97,6 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
     </>
   ),
-  terminals: (
-    <>
-      <rect x="4.5" y="8" width="4" height="8" rx="0.5" />
-      <rect x="10" y="8" width="4" height="8" rx="0.5" />
-      <rect x="15.5" y="8" width="4" height="8" rx="0.5" />
-      <path d="M6.5 3v5M12 3v5M17.5 3v5M6.5 16v5M12 16v5M17.5 16v5" />
-    </>
-  ),
   eye: (
     <>
       <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />

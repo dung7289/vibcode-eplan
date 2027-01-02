@@ -1,6 +1,6 @@
 import type { Project } from '../types';
 import { deleteMeta, getMeta, setMeta } from './projectDb';
-import { isValidProject } from './projectFile';
+import { looksLikeProject, NewerFormatError, parseProject, serializeProject } from './projectFile';
 
 /**
  * A project folder on the computer (File System Access API, Chrome / Edge): every project
@@ -52,29 +52,78 @@ export async function requestFolderPermission(dir: DirHandle): Promise<boolean> 
 export interface FolderProject {
   fileName: string;
   project: Project;
-  lastModified: number;
+  /** Stamp of this version of the file: its project's save time (the file's own for a hand-made one). */
+  at: string;
 }
 
-/** Every valid project file in the folder (other .json files are ignored). */
-export async function listFolderProjects(dir: DirHandle): Promise<FolderProject[]> {
-  const out: FolderProject[] = [];
+/** A .json file of the folder that should be a project but cannot be opened, and why. */
+export interface BadFile {
+  fileName: string;
+  reason: string;
+}
+
+/** What is at a file name: nothing, a project, or something else that must not be overwritten. */
+export type FileAtName = { kind: 'free' } | { kind: 'project'; file: FolderProject } | { kind: 'other' };
+
+const stampOf = (project: Project, file: File) => project.updatedAt ?? new Date(file.lastModified).toISOString();
+
+/**
+ * Look at one file of the folder. Throws when it is there but cannot be read now (locked by a
+ * sync program, not downloaded yet) or comes from a newer app: nothing may be written then.
+ */
+export async function readAtName(dir: DirHandle, fileName: string): Promise<FileAtName> {
+  let file: File;
+  try {
+    file = await (await dir.getFileHandle(fileName)).getFile();
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'NotFoundError') return { kind: 'free' };
+    if (err instanceof DOMException && err.name === 'TypeMismatchError') return { kind: 'other' };
+    throw err;
+  }
+  const json = await file.text();
+  if (!json.trim()) return { kind: 'free' };
+  try {
+    const project = parseProject(json);
+    return { kind: 'project', file: { fileName, project, at: stampOf(project, file) } };
+  } catch (err) {
+    if (err instanceof NewerFormatError) throw err;
+    return { kind: 'other' };
+  }
+}
+
+/** Every project file in the folder, and those that are damaged (other .json files are ignored). */
+export async function listFolderProjects(dir: DirHandle): Promise<{ files: FolderProject[]; bad: BadFile[] }> {
+  const files: FolderProject[] = [];
+  const bad: BadFile[] = [];
   for await (const entry of dir.values()) {
     if (entry.kind !== 'file' || !entry.name.toLowerCase().endsWith('.json')) continue;
+    let json: string | null = null;
     try {
       const file = await (entry as FileSystemFileHandle).getFile();
-      const parsed = JSON.parse(await file.text());
-      if (isValidProject(parsed)) out.push({ fileName: entry.name, project: parsed, lastModified: file.lastModified });
-    } catch {
-      // Not a project file: skip it.
+      json = await file.text();
+      const project = parseProject(json);
+      files.push({ fileName: entry.name, project, at: stampOf(project, file) });
+    } catch (err) {
+      if (json !== null && (!json.trim() || isOtherJson(json))) continue;
+      bad.push({ fileName: entry.name, reason: err instanceof Error ? err.message : String(err) });
     }
   }
-  return out;
+  return { files, bad };
+}
+
+/** Valid JSON that was never a project. */
+function isOtherJson(json: string): boolean {
+  try {
+    return !looksLikeProject(JSON.parse(json));
+  } catch {
+    return false;
+  }
 }
 
 export async function writeProjectFile(dir: DirHandle, fileName: string, project: Project): Promise<void> {
   const handle = await dir.getFileHandle(fileName, { create: true });
   const writable = await handle.createWritable();
-  await writable.write(JSON.stringify(project, null, 2));
+  await writable.write(serializeProject(project));
   await writable.close();
 }
 
