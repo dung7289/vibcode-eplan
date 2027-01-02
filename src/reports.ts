@@ -4,7 +4,8 @@ import { findPart } from './partLibrary';
 import { endpointLabel, getPinLabel } from './geometry';
 import { frameColumnAt } from './paper';
 import { connectionRows, isConnectionSymbol, netPotentials, wireNets, type ConnectionRow } from './connections';
-import { hasNoCable, NO_WIRE, sizeProject } from './powerCable';
+import { hasNoCable, NO_WIRE, sizePower } from './powerCable';
+import { dropIssues } from './voltageDrop';
 import { buildCrossRefs, contactKind } from './crossRef';
 import { terminalDevice } from './blackBox';
 import { deviceSectionOf } from './panelSections';
@@ -168,6 +169,8 @@ export interface CableRow {
   /** Conductor ends: "-Q1:2 → -M1:U". */
   conductors: string[];
   pages: string[];
+  /** Symbols its conductors end on. */
+  symbolIds: string[];
   sheetId: string;
   wireId: string;
   /** Cables laid side by side (star-delta "2 cáp 3x25+1x16mm2", "2x(3x120+1x95)mm2"). */
@@ -230,7 +233,8 @@ export function cableList(project: Project): CableRow[] {
       // its ends are named as the first wire runs (usually panel → field).
       const [from, to] = [a, b];
       const key = `${[a, b].sort(natural).join('|')}|${type.toUpperCase()}`;
-      const c = cables.get(key) ?? { type, count: 0, oneType: one, from, to, cores: 0, wireNumbers: [], conductors: [], pages: [], sheetId: sheet.id, wireId: r.wire.id };
+      const c = cables.get(key) ?? { type, count: 0, oneType: one, from, to, cores: 0, wireNumbers: [], conductors: [], pages: [], symbolIds: [], sheetId: sheet.id, wireId: r.wire.id };
+      for (const e of r.ends ?? []) if (!c.symbolIds.includes(e.symbolId)) c.symbolIds.push(e.symbolId);
       if (n > c.count) {
         c.count = n;
         c.type = n === parallelCables(type).n ? type : n > 1 ? `${n} cáp ${one}` : one;
@@ -246,7 +250,22 @@ export function cableList(project: Project): CableRow[] {
     }
   });
   const lengths = project.cableLengths ?? {};
-  return [...cables.entries()].map(([key, c], i) => ({ tag: `-W${i + 1}`, key, ...c, length: lengths[key] }));
+  // Another size between the same two ends keeps the length typed for the old one.
+  const before = (key: string) => {
+    const old = Object.keys(lengths).filter((k) => endsOfKey(k) === endsOfKey(key) && !cables.has(k));
+    return old.length === 1 ? lengths[old[0]] : undefined;
+  };
+  return [...cables.entries()].map(([key, c], i) => ({ tag: `-W${i + 1}`, key, ...c, length: lengths[key] ?? before(key) }));
+}
+
+const endsOfKey = (key: string) => key.slice(0, key.lastIndexOf('|'));
+
+/** The typed lengths with one of them changed (undefined clears it), and no leftover of an old cable size. */
+export function withCableLength(project: Project, key: string, meters: number | undefined): Record<string, number> {
+  const drawn = new Set(cableList(project).map((r) => r.key));
+  const out = Object.fromEntries(Object.entries(project.cableLengths ?? {}).filter(([k]) => k !== key && (drawn.has(k) || endsOfKey(k) !== endsOfKey(key))));
+  if (meters && meters > 0) out[key] = meters;
+  return out;
 }
 
 /** Number and total length (m) of the cables of each type, for ordering: only those whose length is typed add to the length. */
@@ -476,10 +495,13 @@ export function checkProject(project: Project): Issue[] {
   }
 
   // 5b. Motor circuits: breaker, contactor, overload relay or drive that does not fit the motor.
-  for (const { c, r } of sizeProject(project)) {
+  const power = sizePower(project);
+  for (const { c, r } of power.circuits) {
     const open = r.overTable && hasNoCable(project, c);
     for (const text of r.faults) issues.push({ level: open ? 'error' : 'warn', rule: 'Mạch động lực', text, sheetId: c.sheetId, symbolId: c.motor.id });
   }
+  for (const s of power.supplies) for (const text of s.faults) issues.push({ level: 'warn', rule: 'Nguồn tổng', text, sheetId: s.sheetId, symbolId: s.symbolId });
+  for (const d of dropIssues(project, cableList(project))) issues.push({ level: 'warn', rule: 'Sụt áp', ...d });
 
   // 6. PLC addresses used twice.
   for (const r of plcAddressRows(project)) {

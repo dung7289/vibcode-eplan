@@ -4,7 +4,7 @@ import { plcAddress, type PlcStarts } from './plcAddress';
 import { plcChannel, plcIo } from './import/partImport';
 import { getMeta, setMeta } from './persistence/projectDb';
 import { DEVICE_BY_TYPE } from './data/deviceLibrary';
-import { breakerType, builtinParts } from './data/builtinParts';
+import { breakerType, builtinCatalogues, builtinParts } from './data/builtinParts';
 import { driveInfo, type DriveInfo } from './data/drives';
 import { idecRelay } from './data/idecParts';
 import { lsDevice, type LsDevice } from './data/lsParts';
@@ -95,6 +95,34 @@ export function usedPartKeys(project: Project): Set<string> {
   for (const sh of project.schematicSheets) for (const s of sh.symbols) if (s.part) keys.add(s.part);
   for (const p of project.panelSheets) for (const d of p.devices) if (d.part) keys.add(d.part);
   return keys;
+}
+
+/**
+ * Every word of `query` is somewhere in the part: "1223 relay", "1214c dc/dc". Order numbers
+ * also without dashes. `group`: the headings it is listed under.
+ */
+export function partMatches(p: LibraryPart, query: string, group = ''): boolean {
+  const text = [p.manufacturer, p.orderNr, p.orderNr.replace(/-/g, ''), p.description, p.series, group].join(' ').toLowerCase();
+  return query.trim().toLowerCase().split(/\s+/).every((w) => text.includes(w));
+}
+
+/** Parts that can be placed (project, global, ready-made; each key once) and match `query`. */
+export function searchParts(project: Project, query: string): LibraryPart[] {
+  const out = new Map<string, LibraryPart>();
+  const add = (p: LibraryPart, group?: string) => {
+    if (!out.has(p.key) && partMatches(p, query, group)) out.set(p.key, p);
+  };
+  for (const p of project.partLibrary ?? []) add(p);
+  for (const p of useGlobalParts.getState().parts) add(p);
+  for (const c of builtinCatalogues()) for (const g of c.groups) for (const p of g.parts) add(p, `${c.title} ${g.name}`);
+  return [...out.values()];
+}
+
+/** The part named by its key or its order number, however it is spaced or dashed. */
+export function partByName(project: Project, name: string): LibraryPart | undefined {
+  const plain = (s: string | undefined) => (s ?? '').toLowerCase().replace(/[\s-]/g, '');
+  const want = plain(name);
+  return findPart(project, name) ?? (want ? searchParts(project, '').find((p) => plain(p.key) === want || plain(p.orderNr) === want) : undefined);
 }
 
 /** Layout device kind of a part: the one chosen, else guessed from its text and letter code. */

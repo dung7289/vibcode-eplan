@@ -14,12 +14,15 @@ import { DEVICE_BY_TYPE, deviceBox } from '../data/deviceLibrary';
 import { isStaged } from '../layoutSync';
 import { cutoutText, doorHoles, holeDimensions } from '../cutout';
 import {
+  bomSections,
   cableSection,
   lugSections,
   HOLE_COLUMNS,
   HOLE_ROWS,
   renderCutoutPage,
   paginate,
+  plcSections,
+  renderMissingPage,
   LEGEND_COLUMNS,
   LEGEND_ROWS,
   renderCover,
@@ -29,6 +32,7 @@ import {
   REPORT_W,
   terminalSections,
   tocSection,
+  wireSections,
   type FooterInfo,
   type TableSection,
   type TocEntry,
@@ -36,6 +40,31 @@ import {
 
 /** mm with a decimal comma: 112,5. */
 const fmt = (n: number) => String(Math.round(n * 10) / 10).replace('.', ',');
+
+/** Which lists go in the drawing set after the drawings (kept on this computer). */
+export interface PdfParts {
+  bom: boolean;
+  wires: boolean;
+  plc: boolean;
+}
+
+/** A mounted page needs this long to draw (images, fonts); a slow computer may take longer. */
+const SETTLE_MS = 200;
+const MOUNT_TIMEOUT_MS = 8000;
+
+/** The page's stage once it is on the screen; undefined when it does not come up in time. */
+async function mountedStage(key: string): Promise<Konva.Stage | undefined> {
+  await wait(SETTLE_MS);
+  let stage = getStage(key);
+  if (stage) return stage;
+  const end = Date.now() + MOUNT_TIMEOUT_MS;
+  while (!stage && Date.now() < end) {
+    await wait(50);
+    stage = getStage(key);
+  }
+  if (stage) await wait(SETTLE_MS);
+  return stage;
+}
 
 function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -243,15 +272,20 @@ function snapshotPanel(stage: Konva.Stage, crop: { x: number; y: number; w: numb
  * Walks every schematic sheet and panel sheet, switching the active view so each
  * one mounts its Konva stage, snapshots it, then restores the original view.
  * The drawing set starts with a cover and a table of contents and ends with the
- * terminal diagram, the cable list and the lugs of the power circuits.
+ * terminal diagram, the cable list, the lugs of the power circuits, the parts list, the
+ * PLC addresses and the wire list.
  */
-export async function exportProjectToPdf(): Promise<void> {
-  const { doc, fileName } = await buildProjectPdf();
+export async function exportProjectToPdf(parts?: PdfParts): Promise<{ missing: string[] }> {
+  const { doc, fileName, missing } = await buildProjectPdf(parts);
   doc.save(fileName);
+  return { missing };
 }
 
 /** The whole drawing set as a PDF document (not saved yet). */
-export async function buildProjectPdf(): Promise<{ doc: jsPDF; fileName: string }> {
+export async function buildProjectPdf(
+  parts: PdfParts = { bom: true, wires: true, plc: true },
+): Promise<{ doc: jsPDF; fileName: string; /** Names of pages that did not come up. */ missing: string[] }> {
+  const missing: string[] = [];
   const store = useStore.getState();
   const { project } = store;
   const originalTab = store.activeTab;
@@ -290,6 +324,19 @@ export async function buildProjectPdf(): Promise<{ doc: jsPDF; fileName: string 
       part: chunks.length > 1 ? ` (${i + 1}/${chunks.length})` : '',
     }));
   });
+
+  const listPages = (kind: string, unit: string, secs: TableSection[]) =>
+    secs.flatMap((sec) => {
+      const chunks = paginate(sec);
+      const name = sec.heading.replace(/\s*\(.*$/, '');
+      const title = name[0] + name.slice(1).toLowerCase().replace('plc', 'PLC');
+      return chunks.map((rows, i) => ({ kind, unit, sec, rows, title, part: chunks.length > 1 ? ` (${i + 1}/${chunks.length})` : '' }));
+    });
+  const extraPages = [
+    ...(parts.bom ? listPages('Bảng vật tư', 'dòng', bomSections(project)) : []),
+    ...(parts.plc ? listPages('Địa chỉ PLC', 'địa chỉ', plcSections(project)) : []),
+    ...(parts.wires ? listPages('Danh sách dây', 'dây', wireSections(project)) : []),
+  ];
 
   // Each panel / door: its drawing with the legend beside it, then the legend rows that did not fit.
   const panelPlans = project.panelSheets.map((panel) => {
@@ -340,6 +387,7 @@ export async function buildProjectPdf(): Promise<{ doc: jsPDF; fileName: string 
       note: `${t.rows.length} cáp`,
     })),
     ...lugPages.map((t) => ({ kind: 'Đầu cos', title: t.title + t.part, note: `${t.rows.length} ${t.unit}` })),
+    ...extraPages.map((t) => ({ kind: t.kind, title: t.title + t.part, note: `${t.rows.length} ${t.unit}` })),
   ];
   const tocCount = (n: number) =>
     paginate(
@@ -410,9 +458,12 @@ export async function buildProjectPdf(): Promise<{ doc: jsPDF; fileName: string 
   try {
     for (const sheet of project.schematicSheets) {
       useStore.setState({ activeTab: 'wiring', activeSheetId: sheet.id });
-      await wait(200);
-      const stage = getStage(`wiring:${sheet.id}`);
-      if (!stage) continue;
+      const stage = await mountedStage(`wiring:${sheet.id}`);
+      if (!stage) {
+        missing.push(sheet.name);
+        reportPage(renderMissingPage(sheet.name, footer(String(project.schematicSheets.indexOf(sheet) + 1), sheet.name)));
+        continue;
+      }
       const g = frameGeom(sheet.paper);
       const pdf = nextPage(sheet.paper);
       if (fonts) {
@@ -426,9 +477,11 @@ export async function buildProjectPdf(): Promise<{ doc: jsPDF; fileName: string 
     for (const plan of panelPlans) {
       const { panel } = plan;
       useStore.setState({ activeTab: 'panel', activePanelId: panel.id });
-      await wait(200);
-      const stage = getStage(`panel:${panel.id}`);
-      if (stage) {
+      const stage = await mountedStage(`panel:${panel.id}`);
+      if (!stage) {
+        missing.push(panel.name);
+        reportPage(renderMissingPage(panel.name, footer(String(page), panel.name)));
+      } else {
         const crop = panelCrop(panel);
         const waiting = (d: DeviceInstance) => !DEVICE_BY_TYPE[d.type] || isStaged(d, DEVICE_BY_TYPE[d.type], panel);
         const { xs, ys } = layoutDimensions(panel, waiting);
@@ -494,6 +547,7 @@ export async function buildProjectPdf(): Promise<{ doc: jsPDF; fileName: string 
       })),
       ...cablePages.map((t) => ({ ...t, title: 'Danh sách cáp' })),
       ...lugPages,
+      ...extraPages,
     ];
     for (const t of reports) {
       reportPage(renderTablePage(t.sec, t.rows, t.part, footer(String(page), t.title + t.part)));
@@ -510,5 +564,5 @@ export async function buildProjectPdf(): Promise<{ doc: jsPDF; fileName: string 
     });
   }
 
-  return { doc: doc ?? nextPage(), fileName: `${project.name || 'ban-ve'}.pdf` };
+  return { doc: doc ?? nextPage(), fileName: `${project.name || 'ban-ve'}.pdf`, missing };
 }

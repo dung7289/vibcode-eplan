@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useStore } from '../store';
 import { paperLabel } from '../paper';
+import { usePaneCollapse } from '../layoutSizes';
 
 /**
  * Page navigator (EPLAN style): the project as a folder tree, every wiring diagram page with its
@@ -21,7 +22,9 @@ export function PageTree() {
   const [open, setOpen] = useState({ wiring: true, panel: true });
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const [collapsed, setCollapsed] = useState(false);
+  const collapsed = usePaneCollapse((s) => !!s.collapsed.tree);
+  const setPane = usePaneCollapse((s) => s.setCollapsed);
+  const setCollapsed = (on: boolean) => setPane('tree', on);
 
   if (collapsed) {
     return (

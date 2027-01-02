@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useStore } from '../store';
 import type { LibraryPart } from '../types';
-import { useGlobalParts } from '../partLibrary';
+import { partMatches, useGlobalParts } from '../partLibrary';
 import { builtinCatalogues } from '../data/builtinParts';
 import { PartLibraryDialog } from './PartLibraryDialog';
 
@@ -34,16 +34,10 @@ export function PartPalette({ target }: { target: 'wiring' | 'panel' }) {
     ];
   }, [projectParts, globalParts]);
   const q = query.trim().toLowerCase();
-  // Every word somewhere in the part: "1223 relay", "1214c dc/dc". Order numbers also without dashes.
-  const words = q.split(/\s+/);
-  const matches = (p: LibraryPart, group = '') => {
-    const text = [p.manufacturer, p.orderNr, p.orderNr.replace(/-/g, ''), p.description, p.series, group].join(' ').toLowerCase();
-    return words.every((w) => text.includes(w));
-  };
-  const shown = parts.filter(({ part }) => matches(part));
+  const shown = parts.filter(({ part }) => partMatches(part, q));
   const count = (groups: { parts: LibraryPart[] }[]) => groups.reduce((n, g) => n + g.parts.length, 0);
   const builtin = builtinCatalogues()
-    .map((c) => ({ ...c, groups: c.groups.map((g) => ({ ...g, parts: q ? g.parts.filter((p) => matches(p, `${c.title} ${g.name}`)) : g.parts })).filter((g) => g.parts.length) }))
+    .map((c) => ({ ...c, groups: c.groups.map((g) => ({ ...g, parts: q ? g.parts.filter((p) => partMatches(p, q, `${c.title} ${g.name}`)) : g.parts })).filter((g) => g.parts.length) }))
     .filter((c) => c.groups.length);
   // A search opens the groups, unless there are too many parts to go through anyway.
   const openAll = !!q && count(builtin.flatMap((c) => c.groups)) <= 150;

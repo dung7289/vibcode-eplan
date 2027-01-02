@@ -10,10 +10,10 @@ import { NewProjectDialog } from './NewProjectDialog';
 import { PartLibraryDialog } from './PartLibraryDialog';
 import { SearchDialog } from './SearchDialog';
 import { HelpDialog } from './HelpDialog';
-import { findPart } from '../partLibrary';
+import { ExportButtons, ExportNote, MenuButton } from './ExportButtons';
+import { exportCurrentDxf } from '../export/runExport';
 import { useCadUi } from '../cadUi';
 import { MCP_PORT, useMcpBridge } from '../bridge/mcpBridge';
-import { downloadText, exportCadDocumentToDxf, exportSchematicPageToDxf, panelSheetToCadDocument, safeFileName } from '../utils/dxfEngine';
 
 /** Turns the live bridge to Claude (MCP server mcp/server.mjs) on/off, with its state. */
 function ClaudeBridgeButton() {
@@ -33,21 +33,22 @@ function ClaudeBridgeButton() {
   );
 }
 
-/** Current page of the main mode (diagram page or panel layout) as a DXF file. */
-function exportCurrentDxf() {
-  const s = useStore.getState();
-  const p = s.project;
-  if (s.activeTab === 'wiring') {
-    const sheet = p.schematicSheets.find((x) => x.id === s.activeSheetId) ?? p.schematicSheets[0];
-    if (sheet) downloadText(exportSchematicPageToDxf(sheet), `${safeFileName(`${p.name}-${sheet.name}`)}.dxf`);
-  } else {
-    const panel = p.panelSheets.find((x) => x.id === s.activePanelId) ?? p.panelSheets[0];
-    if (panel) {
-      // Devices with a manufacturer part: its real front (maker's DXF or EPLAN macro).
-      const doc = panelSheetToCadDocument(panel, (d) => findPart(p, d.part)?.graphic);
-      downloadText(exportCadDocumentToDxf(doc), `${safeFileName(`${p.name}-${panel.name}`)}.dxf`);
-    }
-  }
+/** Below this window width the less used buttons go into the "Thêm" menu, to keep the drawing area tall. */
+const NARROW = '(max-width: 1700px)';
+
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
+  useEffect(() => {
+    const m = window.matchMedia(NARROW);
+    const on = () => setNarrow(m.matches);
+    m.addEventListener('change', on);
+    window.addEventListener('resize', on);
+    return () => {
+      m.removeEventListener('change', on);
+      window.removeEventListener('resize', on);
+    };
+  }, []);
+  return narrow;
 }
 
 const BACKUP_DAYS = 7;
@@ -90,7 +91,7 @@ function SaveIndicator() {
   return (
     <span className="save-status" title={savedToFolder && fileName ? `Trình duyệt + thư mục: ${fileName}` : 'Trong trình duyệt'}>
       ✓ Đã lưu {time}
-      {savedToFolder ? ' · 📁 thư mục' : ' · trình duyệt'}
+      <span className="save-where">{savedToFolder ? ' · 📁 thư mục' : ' · trình duyệt'}</span>
       {folderState === 'prompt' && <span className="save-warn"> (bấm Lưu để cho phép ghi thư mục)</span>}
     </span>
   );
@@ -98,7 +99,6 @@ function SaveIndicator() {
 
 export function Toolbar() {
   const project = useStore((s) => s.project);
-  const [busy, setBusy] = useState(false);
   const [showNumbering, setShowNumbering] = useState(false);
   const [showProjects, setShowProjects] = useState(false);
   const [showCable, setShowCable] = useState(false);
@@ -136,6 +136,25 @@ export function Toolbar() {
   const canRedo = useHistory((h) => h.future.length > 0);
   const mode = useCadUi((s) => s.mode);
   const setMode = useCadUi((s) => s.setMode);
+  const narrow = useNarrow();
+
+  /** Less used commands: buttons on a wide screen, lines of the "Thêm" menu on a narrow one. */
+  const more: { label: string; title: string; run: () => void }[] = [
+    { label: 'Mới', title: 'Dự án hiện tại đã được tự lưu; tạo dự án trống mới', run: () => setShowNew(true) },
+    { label: 'Xuất JSON', title: 'Tải về một bản .json (để gửi cho người khác hoặc sao lưu riêng)', run: () => exportBackup(project) },
+    { label: 'Quy tắc đánh số', title: 'Quy tắc đặt tên thiết bị và số dây (theo trang, cột…)', run: () => setShowNumbering(true) },
+    { label: 'Khung tên', title: 'Chọn, sửa mẫu khung tên và điền thông tin công ty, người thiết kế…', run: () => setShowTitle(true) },
+    { label: 'Thư viện hãng', title: 'Thư viện linh kiện hãng: nhập file EPLAN .edz / .xml (Siemens, Schneider…), lưu theo dự án hoặc dùng chung', run: () => setShowParts(true) },
+    ...(mode === 'main' ? [{ label: 'Xuất DXF', title: 'Xuất trang đang mở (sơ đồ hoặc layout tủ) thành file AutoCAD .dxf', run: exportCurrentDxf }] : []),
+  ];
+  const moreButton = (label: string) => {
+    const m = more.find((x) => x.label === label);
+    return !narrow && m ? (
+      <button title={m.title} onClick={m.run}>
+        {m.label}
+      </button>
+    ) : null;
+  };
 
   return (
     <div className="toolbar">
@@ -157,20 +176,16 @@ export function Toolbar() {
         onChange={(e) => useStore.setState({ project: { ...project, name: e.target.value } })}
       />
       <button title="Hoàn tác (Ctrl+Z)" disabled={!canUndo} onClick={undo}>
-        ↶ Hoàn tác
+        ↶{narrow ? '' : ' Hoàn tác'}
       </button>
       <button title="Làm lại (Ctrl+Y hoặc Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}>
-        ↷ Làm lại
+        ↷{narrow ? '' : ' Làm lại'}
       </button>
-      <button title="Dự án hiện tại đã được tự lưu; tạo dự án trống mới" onClick={() => setShowNew(true)}>
-        Mới
-      </button>
+      {moreButton('Mới')}
       <button title="Lưu ngay (Ctrl+S)" onClick={() => void saveNow(true)}>
         Lưu
       </button>
-      <button title="Tải về một bản .json (để gửi cho người khác hoặc sao lưu riêng)" onClick={() => exportBackup(project)}>
-        Xuất JSON
-      </button>
+      {moreButton('Xuất JSON')}
       {mode === 'main' && (
         <button title="Tìm thiết bị, số dây, địa chỉ PLC, mã đặt hàng… trong cả dự án (Ctrl+F)" onClick={() => setShowSearch(true)}>
           🔍 Tìm
@@ -181,65 +196,44 @@ export function Toolbar() {
       <BackupReminder />
       {showProjects && <ProjectManager onClose={() => setShowProjects(false)} />}
       <span className="toolbar-sep" />
-      <button title="Quy tắc đặt tên thiết bị và số dây (theo trang, cột…)" onClick={() => setShowNumbering(true)}>
-        Quy tắc đánh số
-      </button>
+      {moreButton('Quy tắc đánh số')}
       {showNumbering && <NumberingDialog onClose={() => setShowNumbering(false)} />}
       <button title="Tự tính cáp động lực cho động cơ theo át, khởi, biến tần (bảng chọn thiết bị Schneider / Moeller) và bảng đầu cos" onClick={() => setShowCable(true)}>
         Tính cáp, đầu cos
       </button>
       {showCable && <PowerCableDialog onClose={() => setShowCable(false)} />}
-      <button title="Chọn, sửa mẫu khung tên và điền thông tin công ty, người thiết kế…" onClick={() => setShowTitle(true)}>
-        Khung tên
-      </button>
+      {moreButton('Khung tên')}
       {showTitle && <TitleBlockDialog onClose={() => setShowTitle(false)} />}
       {showNew && <NewProjectDialog onClose={() => setShowNew(false)} />}
-      <button title="Thư viện linh kiện hãng: nhập file EPLAN .edz / .xml (Siemens, Schneider…), lưu theo dự án hoặc dùng chung" onClick={() => setShowParts(true)}>
-        Thư viện hãng
-      </button>
+      {moreButton('Thư viện hãng')}
       {showParts && <PartLibraryDialog onClose={() => setShowParts(false)} />}
       <span className="toolbar-sep" />
-      <button
-        disabled={busy}
-        title={mode === 'cad' ? 'Xuất riêng bản vẽ CAD 2D / layout tủ ra một file PDF (khổ A3, vector, có tỉ lệ)' : 'Xuất bộ bản vẽ chính (bìa, mục lục, sơ đồ, bố trí tủ, cutout, đấu nối, cáp) ra một file PDF'}
-        onClick={async () => {
-          setBusy(true);
-          try {
-            // jsPDF and the report pages load only when a PDF is made.
-            // Each mode exports its own file: the main drawing set, or the CAD sheet alone.
-            if (mode === 'cad') {
-              const { exportCadToPdf } = await import('../export/cadPdf');
-              await exportCadToPdf();
-            } else {
-              const { exportProjectToPdf } = await import('../export/pdfExport');
-              await exportProjectToPdf();
-            }
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {busy ? 'Đang xuất...' : mode === 'cad' ? 'Xuất PDF (CAD)' : 'Xuất PDF'}
-      </button>
-      <button
-        onClick={async () => {
-          // SheetJS loads only when a workbook is made.
-          const { exportProjectToExcel } = await import('../export/excelExport');
-          exportProjectToExcel(useStore.getState().project);
-        }}
-      >
-        Xuất Excel
-      </button>
+      <ExportButtons />
       <ClaudeBridgeButton />
       <button className="help-btn" title="Phím tắt và hướng dẫn nhanh (F1)" onClick={() => setShowHelp(true)}>
-        ❓ Trợ giúp
+        ❓{narrow ? '' : ' Trợ giúp'}
       </button>
       {showHelp && <HelpDialog onClose={() => setShowHelp(false)} />}
-      {mode === 'main' && (
-        <button title="Xuất trang đang mở (sơ đồ hoặc layout tủ) thành file AutoCAD .dxf" onClick={exportCurrentDxf}>
-          Xuất DXF
-        </button>
+      {moreButton('Xuất DXF')}
+      {narrow && (
+        <MenuButton label="Thêm ▾" title="Dự án mới, xuất JSON / DXF, quy tắc đánh số, khung tên, thư viện hãng">
+          {(close) =>
+            more.map((m) => (
+              <button
+                key={m.label}
+                title={m.title}
+                onClick={() => {
+                  close();
+                  m.run();
+                }}
+              >
+                {m.label}
+              </button>
+            ))
+          }
+        </MenuButton>
       )}
+      <ExportNote />
     </div>
   );
 }

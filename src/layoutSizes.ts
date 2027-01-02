@@ -63,6 +63,43 @@ usePaneSizes.subscribe((s) => {
   }
 });
 
+// ---- panes folded away to give their room to the drawing (kept between visits)
+
+const COLLAPSED_KEY = 'eplan-lite.panes-collapsed';
+
+function loadCollapsed(): Partial<Record<PaneKey, boolean>> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '{}') as Partial<Record<PaneKey, boolean>>;
+    return Object.fromEntries((Object.keys(DEFAULT_SIZES) as PaneKey[]).filter((k) => raw[k] === true).map((k) => [k, true]));
+  } catch {
+    return {};
+  }
+}
+
+interface CollapseStore {
+  collapsed: Partial<Record<PaneKey, boolean>>;
+  setCollapsed: (k: PaneKey, on: boolean) => void;
+}
+
+export const usePaneCollapse = create<CollapseStore>((set, get) => ({
+  collapsed: loadCollapsed(),
+  setCollapsed: (k, on) => {
+    set({ collapsed: { ...get().collapsed, [k]: on } });
+    try {
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify(get().collapsed));
+    } catch {
+      /* private mode: just not kept */
+    }
+  },
+}));
+
+/** Class names for the app's root: the stylesheet hides the folded panes (they stay mounted). */
+export const collapseClasses = (c: Partial<Record<PaneKey, boolean>>): string =>
+  (Object.keys(DEFAULT_SIZES) as PaneKey[])
+    .filter((k) => c[k])
+    .map((k) => ` fold-${k}`)
+    .join('');
+
 /** CSS variables the stylesheet reads for the pane widths/heights. */
 export function paneVars(s: PaneSizes): CSSProperties {
   return {

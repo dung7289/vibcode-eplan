@@ -63,6 +63,8 @@ const GUIDE: { title: string; steps: string[] }[] = [
       '"Mạch mẫu" ở đầu cột ký hiệu: kéo vào trang để chèn cả mạch (mã và số dây tự đánh tiếp). Chọn một cụm rồi bấm "Lưu mạch mẫu" để dùng lại.',
       'Tab "Kiểm tra" dưới bản vẽ liệt kê lỗi (trùng mã, chân chưa đấu…); bấm vào dòng để tới chỗ đó.',
       'Mạch động lực: tab "Kiểm tra" cũng báo át, khởi, rơ le nhiệt, biến tần không hợp động cơ. Công suất vượt bảng thì dây ghi "chưa chọn cỡ cáp", bạn tự tính và gõ tay.',
+      'Cáp nguồn tổng: bảng dưới trong "Tính cáp, đầu cos" cộng dòng các động cơ lấy điện cùng thanh cái (cả ở trang khác, qua điểm ngắt cùng tên 1L1, 1L2, 1L3). Ghi hệ số đồng thời và dòng tải khác ngay trong bảng.',
+      'Sụt áp: ghi chiều dài cáp ở cột "Dài (m)". Khi vượt mức cho phép, bấm "Dùng cỡ này" để lấy cỡ cáp đạt.',
     ],
   },
   {
@@ -80,7 +82,7 @@ const GUIDE: { title: string; steps: string[] }[] = [
     title: 'Báo cáo và xuất bản vẽ',
     steps: [
       'Danh sách dây, địa chỉ PLC, hàng kẹp, danh sách cáp nằm ở các tab dưới bản vẽ. Nhập chiều dài cáp ngay trong danh sách cáp.',
-      '"Xuất PDF": bộ bản vẽ đầy đủ (bìa, mục lục, sơ đồ, layout, khoét lỗ, hàng kẹp, cáp). Trang sơ đồ ra dạng vector, phóng to vẫn nét.',
+      '"Xuất PDF": bộ bản vẽ đầy đủ (bìa, mục lục, sơ đồ, layout, khoét lỗ, hàng kẹp, cáp). Trang sơ đồ ra dạng vector, phóng to vẫn nét. Bấm ▾ cạnh nút để in thêm bảng vật tư, danh sách dây, địa chỉ PLC.',
       'Các nút trên bản vẽ là biểu tượng: trỏ chuột vào để xem tên và cách dùng. Kéo đường viền giữa các khung (cây trang, thư viện, bảng dưới, thuộc tính) để đổi kích thước; bấm đúp đường viền để về mặc định.',
       'Ở chế độ "CAD 2D & Layout tủ", nút "Xuất PDF (CAD)" xuất riêng bản vẽ CAD ra một file PDF khác (A3, vector, có tỉ lệ và khung tên).',
       '"Xuất Excel": danh sách thiết bị, dây, PLC, hàng kẹp, cáp và tổng hợp cáp theo loại.',

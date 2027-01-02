@@ -9,7 +9,8 @@ import { getPinAbsolute, getPinLabel, snapSymbolPosition } from '../geometry';
 import { checkProject } from '../reports';
 import { frameGeom } from '../paper';
 import { undo } from '../history';
-import type { PanelSheet, SchematicSheet, SymbolInstance, Wire } from '../types';
+import { partByName, searchParts } from '../partLibrary';
+import type { LibraryPart, PanelSheet, SchematicSheet, SymbolInstance, Wire } from '../types';
 
 export const MCP_PORT = 7357;
 const STORAGE_KEY = 'vedien.mcpBridge';
@@ -159,6 +160,7 @@ function describeSymbol(sym: SymbolInstance, withPins = true) {
     type: sym.type,
     tag: sym.tag,
     spec: sym.spec,
+    part: sym.part,
     x: sym.x,
     y: sym.y,
     rotation: sym.rotation,
@@ -192,7 +194,7 @@ function describeDevice(panel: PanelSheet, id: string) {
   if (!d) return null;
   const def = DEVICE_BY_TYPE[d.type];
   const size = def ? deviceSize(d, def) : { widthMm: d.widthMm, heightMm: d.heightMm };
-  return { id: d.id, type: d.type, tag: d.tag, spec: d.spec, x: d.xMm, y: d.yMm, w: size.widthMm, h: size.heightMm, rotation: d.rotation };
+  return { id: d.id, type: d.type, tag: d.tag, spec: d.spec, part: d.part, x: d.xMm, y: d.yMm, w: size.widthMm, h: size.heightMm, rotation: d.rotation };
 }
 
 function matches(q: string | undefined, ...fields: string[]) {
@@ -219,6 +221,12 @@ function deviceIds(panel: PanelSheet, refs: unknown) {
   ];
 }
 
+function getPart(ref: unknown): LibraryPart {
+  const hit = partByName(S().project, str(ref) ?? '');
+  if (!hit) throw new Error(`Không có thiết bị hãng "${String(ref)}". Dùng list_parts để tìm mã.`);
+  return hit;
+}
+
 const sheetNow = (id: string) => S().project.schematicSheets.find((sh) => sh.id === id)!;
 const panelNow = (id: string) => S().project.panelSheets.find((p) => p.id === id)!;
 
@@ -236,7 +244,8 @@ function show(kind: 'schematic' | 'panel', id: string) {
 
 // ---- commands -----------------------------------------------------------------------------
 
-function run(method: string, p: P): unknown {
+/** Runs one command on the store. */
+export function run(method: string, p: P): unknown {
   switch (method) {
     case 'status': {
       const s = S();
@@ -310,6 +319,25 @@ function run(method: string, p: P): unknown {
       }));
     }
 
+    case 'list_parts': {
+      const q = str(p.query)?.trim();
+      if (!q) throw new Error('Thiếu query: thư viện hãng lớn, cần từ khoá để lọc.');
+      const hits = searchParts(S().project, q);
+      const limit = num(p.limit) ?? 40;
+      return {
+        total: hits.length,
+        ...(hits.length > limit ? { note: `Chỉ hiện ${limit} mã đầu; thêm từ khoá để lọc hẹp hơn.` } : {}),
+        parts: hits.slice(0, limit).map((x) => ({
+          part: x.key,
+          manufacturer: x.manufacturer,
+          orderNr: x.orderNr,
+          description: x.description,
+          widthMm: x.widthMm,
+          heightMm: x.heightMm,
+        })),
+      };
+    }
+
     case 'set_active': {
       if (p.kind === 'panel') show('panel', findPanel(p.sheet).id);
       else show('schematic', findSheet(p.sheet).id);
@@ -362,14 +390,35 @@ function run(method: string, p: P): unknown {
       return { ...describeSymbol(sym), wires: autoWires };
     }
 
+    case 'add_part': {
+      const sheet = findSheet(p.sheet);
+      const part = getPart(p.part);
+      const grid = (v: unknown) => Math.round((num(v) ?? 0) / SYMBOL_GRID) * SYMBOL_GRID;
+      const before = new Set(sheet.symbols.map((s) => s.id));
+      show('schematic', sheet.id);
+      S().insertPart(sheet.id, part.key, grid(p.x), grid(p.y));
+      const ids = sheetNow(sheet.id).symbols.filter((s) => !before.has(s.id)).map((s) => s.id);
+      if (!ids.length) throw new Error('Không đặt được thiết bị.');
+      const tag = str(p.tag);
+      if (tag !== undefined) for (const id of ids) S().updateSymbol(sheet.id, id, { tag });
+      const now = sheetNow(sheet.id);
+      return {
+        part: part.key,
+        symbols: now.symbols.filter((s) => ids.includes(s.id)).map((s) => describeSymbol(s)),
+        wires: now.wires.filter((w) => ids.includes(w.from.symbolId) || ids.includes(w.to.symbolId)).map((w) => describeWire(now, w)),
+      };
+    }
+
     case 'update_symbol': {
       const sheet = findSheet(p.sheet);
       const sym = findSymbol(sheet, p.symbol);
+      // the part first: it brings a rating, that a given spec overrides
+      if (str(p.part) !== undefined) S().assignPart({ kind: 'symbol', sheetId: sheet.id, id: sym.id }, p.part ? getPart(p.part).key : undefined);
       const patch: Partial<SymbolInstance> = {};
       if (str(p.tag) !== undefined) patch.tag = str(p.tag);
       if (str(p.spec) !== undefined) patch.spec = str(p.spec);
       if (Array.isArray(p.pinLabels)) patch.pinLabels = p.pinLabels.map(String);
-      S().updateSymbol(sheet.id, sym.id, patch);
+      if (Object.keys(patch).length) S().updateSymbol(sheet.id, sym.id, patch);
       return describeSymbol(sheetNow(sheet.id).symbols.find((s) => s.id === sym.id)!);
     }
 
@@ -460,15 +509,28 @@ function run(method: string, p: P): unknown {
 
     case 'add_device': {
       const panel = findPanel(p.panel);
+      const part = str(p.part) ? getPart(p.part) : undefined;
       const type = str(p.type) ?? '';
-      if (!DEVICE_BY_TYPE[type]) throw new Error(`Không có thiết bị layout "${type}". Dùng list_device_types để tìm.`);
+      if (!part && !DEVICE_BY_TYPE[type]) throw new Error(`Không có thiết bị layout "${type}". Dùng list_device_types để tìm.`);
       const before = new Set(panel.devices.map((d) => d.id));
       show('panel', panel.id);
-      S().addDevice(panel.id, type, num(p.x) ?? 0, num(p.y) ?? 0);
+      if (part) S().addPartDevice(panel.id, part.key, num(p.x) ?? 0, num(p.y) ?? 0);
+      else S().addDevice(panel.id, type, num(p.x) ?? 0, num(p.y) ?? 0);
       const added = panelNow(panel.id).devices.find((d) => !before.has(d.id));
       if (!added) throw new Error('Không đặt được thiết bị.');
       if (str(p.tag) !== undefined) S().updateDevice(panel.id, added.id, { tag: str(p.tag) });
       return describeDevice(panelNow(panel.id), added.id);
+    }
+
+    case 'update_device': {
+      const panel = findPanel(p.panel);
+      const [id] = deviceIds(panel, [p.device]);
+      if (str(p.part) !== undefined) S().assignPart({ kind: 'device', panelId: panel.id, id }, p.part ? getPart(p.part).key : undefined);
+      const patch: { tag?: string; spec?: string } = {};
+      if (str(p.tag) !== undefined) patch.tag = str(p.tag);
+      if (str(p.spec) !== undefined) patch.spec = str(p.spec);
+      if (Object.keys(patch).length) S().updateDevice(panel.id, id, patch);
+      return describeDevice(panelNow(panel.id), id);
     }
 
     case 'move_devices': {

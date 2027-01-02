@@ -17,7 +17,7 @@ const CadWorkspace = lazy(() => import('./components/cad/CadWorkspace').then((m)
 import { PageTree } from './components/PageTree';
 import { Splitter } from './components/Splitter';
 import { TooltipLayer } from './components/icons';
-import { paneVars, usePaneSizes } from './layoutSizes';
+import { collapseClasses, paneVars, usePaneCollapse, usePaneSizes } from './layoutSizes';
 
 function SheetTabs() {
   const activeTab = useStore((s) => s.activeTab);
@@ -66,13 +66,21 @@ function App() {
   const warns = issues.filter((i) => i.level === 'warn').length;
   const mode = useCadUi((s) => s.mode);
   const sizes = usePaneSizes((s) => s.sizes);
+  const collapsed = usePaneCollapse((s) => s.collapsed);
+  const setCollapsed = usePaneCollapse((s) => s.setCollapsed);
+  const appClass = `app${collapseClasses(collapsed)}`;
+  /** Opening a table also brings the folded lower pane back. */
+  const openBottom = (k: typeof bottom) => {
+    setBottom(k);
+    if (collapsed.bottom) setCollapsed('bottom', false);
+  };
 
   const activeSheet = project.schematicSheets.find((s) => s.id === activeSheetId) ?? project.schematicSheets[0];
   const activePanel = project.panelSheets.find((p) => p.id === activePanelId) ?? project.panelSheets[0];
 
   if (mode === 'cad') {
     return (
-      <div className="app" style={paneVars(sizes)}>
+      <div className={appClass} style={paneVars(sizes)}>
         <Toolbar />
         <TooltipLayer />
         <Suspense fallback={<div className="lazy-loading">Đang tải CAD 2D…</div>}>
@@ -83,7 +91,7 @@ function App() {
   }
 
   return (
-    <div className="app" style={paneVars(sizes)}>
+    <div className={appClass} style={paneVars(sizes)}>
       <Toolbar />
       <TooltipLayer />
       <div className="main-tabs">
@@ -106,19 +114,19 @@ function App() {
               <WiringCanvas sheet={activeSheet} />
               <Splitter pane="bottom" dir="y" sign={-1} />
               <div className="bottom-tabs">
-                <button className={bottom === 'wires' ? 'active' : ''} onClick={() => setBottom('wires')}>
+                <button className={bottom === 'wires' ? 'active' : ''} onClick={() => openBottom('wires')}>
                   Danh sách dây
                 </button>
-                <button className={bottom === 'io' ? 'active' : ''} onClick={() => setBottom('io')}>
+                <button className={bottom === 'io' ? 'active' : ''} onClick={() => openBottom('io')}>
                   Địa chỉ PLC (I/Q)
                 </button>
-                <button className={bottom === 'terminals' ? 'active' : ''} onClick={() => setBottom('terminals')}>
+                <button className={bottom === 'terminals' ? 'active' : ''} onClick={() => openBottom('terminals')}>
                   Hàng kẹp
                 </button>
-                <button className={bottom === 'cables' ? 'active' : ''} onClick={() => setBottom('cables')}>
+                <button className={bottom === 'cables' ? 'active' : ''} onClick={() => openBottom('cables')}>
                   Danh sách cáp
                 </button>
-                <button className={bottom === 'check' ? 'active' : ''} onClick={() => setBottom('check')}>
+                <button className={bottom === 'check' ? 'active' : ''} onClick={() => openBottom('check')}>
                   Kiểm tra
                   {errors > 0 && <span className="tab-badge issue-badge-error">{errors}</span>}
                   {warns > 0 && <span className="tab-badge issue-badge-warn">{warns}</span>}

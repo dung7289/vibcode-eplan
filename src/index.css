@@ -2162,3 +2162,92 @@ body.resizing-y * {
 .mcp-connected .mcp-dot { background: #2e9d48; }
 .mcp-connected { border-color: #2e9d48; }
 @keyframes mcp-blink { 50% { opacity: 0.3; } }
+
+/* ---- Folding a pane away: a small arrow on the splitter */
+.fold-btn {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.75;
+}
+.fold-btn:hover { opacity: 1; color: var(--accent); border-color: var(--accent); }
+.splitter-x .fold-btn { top: 50%; width: 13px; height: 46px; margin-top: -23px; }
+.splitter-x.pane-before .fold-btn { left: 50%; border-radius: 0 6px 6px 0; border-left: none; }
+.splitter-x.pane-after .fold-btn { right: 50%; border-radius: 6px 0 0 6px; border-right: none; }
+.splitter-y .fold-btn { left: 50%; height: 13px; width: 46px; margin-left: -23px; bottom: 50%; border-radius: 6px 6px 0 0; border-bottom: none; font-size: 10px; }
+.splitter.folded { cursor: default; background: var(--panel-bg); }
+.splitter-x.folded { width: 14px; margin: 0; border-right: 1px solid var(--border); }
+.splitter-x.pane-after.folded { border-right: none; border-left: 1px solid var(--border); }
+.splitter-x.folded .fold-btn { left: 0; right: auto; opacity: 1; }
+.splitter-y.folded { height: 2px; margin: 0; }
+.fold-palette .palette,
+.fold-props .props-column,
+.fold-props .workspace > .properties,
+.fold-cadSide .cad-side,
+.fold-cadProps .cad-props,
+.fold-bottom .bottom-tabs ~ *,
+.fold-bottom .canvas-area > .splitter-y:not(:has(~ .bottom-tabs)) ~ * {
+  display: none;
+}
+
+/* ---- Menus of the toolbar, export message */
+.menu-button { position: relative; display: inline-flex; }
+.menu-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 50;
+  min-width: 170px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+.menu-list > button { border: none; background: none; text-align: left; padding: 6px 10px; }
+.menu-list > button:hover { background: var(--bg); }
+.menu-title { padding: 4px 10px; font-size: 11px; color: #6b7280; }
+.menu-check { display: flex; align-items: center; gap: 6px; padding: 5px 10px; white-space: nowrap; cursor: pointer; }
+.split-button { display: inline-flex; }
+.split-button > button:not(:only-child) { border-radius: 4px 0 0 4px; }
+.split-button .split-more { border-radius: 0 4px 4px 0; margin-left: -1px; padding-left: 6px; padding-right: 6px; }
+.export-note {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--danger);
+  border-radius: 4px;
+  color: var(--danger);
+  font-size: 13px;
+}
+@media (max-width: 1700px) {
+  .toolbar { gap: 5px; padding: 5px 8px; }
+  .toolbar button { padding-left: 7px; padding-right: 7px; }
+  .toolbar .project-name { min-width: 120px; width: 170px; }
+  .toolbar-sep { display: none; }
+  .save-status { font-size: 11.5px; }
+}
+@media (max-width: 1400px) {
+  .toolbar button { font-size: 12.5px; padding: 3px 6px; }
+  .toolbar .project-name { width: 130px; }
+  .main-tabs { padding-top: 4px; }
+  .main-tabs button { padding: 4px 10px; }
+  .save-where { display: none; }
+}
+
+.num-box { width: 64px; text-align: right; }
+.supply-table { margin-bottom: 6px; }
+.power-cable h4 { margin: 12px 0 6px; font-size: 13px; }

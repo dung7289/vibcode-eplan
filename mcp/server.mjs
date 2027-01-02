@@ -3,92 +3,19 @@
 //
 //   Claude ──stdio──▶ this server ──WebSocket ws://127.0.0.1:7357──▶ the app (tab with "Kết nối Claude" on)
 //
+// Several programs (Claude, Antigravity…) may be connected at once: see appLink.mjs.
+//
 // Each tool call is forwarded as {id, method, params}; the app runs it on its store (so it shows up
 // on the drawing at once, with undo) and answers {id, result} or {id, error}.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { WebSocketServer } from 'ws';
 import { z } from 'zod';
+import { createAppLink } from './appLink.mjs';
 
 const PORT = Number(process.env.EPLAN_MCP_PORT ?? 7357);
-const TIMEOUT_MS = 20000;
 const log = (...a) => console.error('[eplan-lite mcp]', ...a);
 
-// ---- WebSocket side (the app connects here) -----------------------------------------------
-
-/** @type {import('ws').WebSocket | null} */
-let app = null;
-let wsError = null;
-let nextId = 1;
-const pending = new Map();
-
-function localOrigin(origin) {
-  if (!origin) return true; // non-browser test clients
-  try {
-    const h = new URL(origin).hostname;
-    return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h.endsWith('.localhost');
-  } catch {
-    return false;
-  }
-}
-
-const wss = new WebSocketServer({
-  host: '127.0.0.1',
-  port: PORT,
-  verifyClient: ({ origin }) => localOrigin(origin),
-});
-wss.on('listening', () => log(`đang chờ app tại ws://127.0.0.1:${PORT}`));
-wss.on('error', (e) => {
-  wsError = e.code === 'EADDRINUSE' ? `Cổng ${PORT} đang bị chiếm (có thể một MCP server khác đang chạy).` : String(e.message ?? e);
-  log(wsError);
-});
-wss.on('connection', (ws) => {
-  if (app && app.readyState === app.OPEN) app.close(4000, 'Một tab khác đã kết nối');
-  app = ws;
-  log('app đã kết nối');
-  ws.on('message', (data) => {
-    let msg;
-    try {
-      msg = JSON.parse(String(data));
-    } catch {
-      return;
-    }
-    const p = pending.get(msg.id);
-    if (!p) return;
-    pending.delete(msg.id);
-    clearTimeout(p.timer);
-    if (msg.error) p.reject(new Error(msg.error));
-    else p.resolve(msg.result);
-  });
-  ws.on('close', () => {
-    if (app === ws) app = null;
-    for (const [id, p] of pending) {
-      clearTimeout(p.timer);
-      p.reject(new Error('App đã ngắt kết nối giữa chừng.'));
-      pending.delete(id);
-    }
-  });
-});
-
-function call(method, params = {}) {
-  if (wsError) return Promise.reject(new Error(wsError));
-  if (!app || app.readyState !== app.OPEN) {
-    return Promise.reject(
-      new Error(
-        'Chưa có app EPLAN-lite nào kết nối. Mở app trong trình duyệt và bật nút "Claude" (Kết nối Claude/MCP) trên thanh công cụ.',
-      ),
-    );
-  }
-  const id = nextId++;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error(`App không trả lời sau ${TIMEOUT_MS / 1000}s (${method}).`));
-    }, TIMEOUT_MS);
-    pending.set(id, { resolve, reject, timer });
-    app.send(JSON.stringify({ id, method, params }));
-  });
-}
+const link = createAppLink({ port: PORT, log });
 
 // ---- MCP side -----------------------------------------------------------------------------
 
@@ -102,6 +29,8 @@ const server = new McpServer(
       'Thiết bị có thể gọi bằng id hoặc mã (tag, ví dụ "-Q1"). Chân gọi bằng id chân hoặc nhãn chân (ví dụ "13", "A1", "L1").',
       'Đặt thiết bị thẳng hàng theo chân đối diện thì app tự nối (autoconnect). Mọi thao tác đều hoàn tác được (Ctrl+Z) trong app.',
       'Layout tủ: toạ độ mm, gốc ở góc trên trái tấm lắp.',
+      'Thiết bị thật của hãng (át LS, biến tần Fuji/INVT/Schneider/ABB, PLC Siemens, nguồn Omron, rơ le IDEC, và phần người dùng nhập): list_parts để tìm mã, rồi add_part (sơ đồ), add_device với part (tủ), hoặc gán part cho thiết bị đã vẽ bằng update_symbol / update_device.',
+      'Có thể có phần mềm khác cũng đang vẽ vào app: nên ghi rõ tên trang (sheet, panel) ở mỗi lệnh thay vì dựa vào trang đang mở.',
     ].join('\n'),
   },
 );
@@ -113,7 +42,7 @@ const fail = (e) => ({ content: [{ type: 'text', text: `Lỗi: ${e.message ?? e}
 function tool(name, description, shape) {
   server.registerTool(name, { description, inputSchema: shape }, async (args) => {
     try {
-      return ok(await call(name, args ?? {}));
+      return ok(await link.call(name, args ?? {}));
     } catch (e) {
       return fail(e);
     }
@@ -123,6 +52,7 @@ function tool(name, description, shape) {
 const sheet = z.string().optional().describe('id hoặc tên trang sơ đồ; bỏ trống = trang đang mở');
 const panel = z.string().optional().describe('id hoặc tên trang layout tủ; bỏ trống = tủ đang mở');
 const ref = z.string().describe('id hoặc mã thiết bị (ví dụ "-K1")');
+const part = z.string().describe('part hoặc mã đặt hàng trong list_parts');
 const refs = z.array(z.string()).min(1).describe('danh sách id hoặc mã thiết bị');
 
 tool('status', 'Trạng thái app: tên dự án, tab đang mở, trang đang mở, số trang.', {});
@@ -143,6 +73,14 @@ tool(
 tool('list_device_types', 'Thư viện thiết bị layout tủ (type, tên, nhóm, kích thước mm).', {
   query: z.string().optional(),
 });
+tool(
+  'list_parts',
+  'Thư viện thiết bị thật của hãng: part (mã để dùng ở lệnh khác), hãng, mã đặt hàng, mô tả, kích thước mm. Thư viện có hàng nghìn mã nên phải lọc bằng query, mỗi từ đều phải khớp, ví dụ "LS 50A 3P", "frenic ace 22kW", "1214C".',
+  {
+    query: z.string().describe('các từ cần tìm: hãng, mã, dòng, thông số'),
+    limit: z.number().int().min(1).max(200).optional().describe('số mã tối đa trả về, mặc định 40'),
+  },
+);
 tool('set_active', 'Mở một trang (sơ đồ hoặc layout) để người dùng thấy.', {
   kind: z.enum(['schematic', 'panel']),
   sheet: z.string().describe('id hoặc tên trang'),
@@ -166,9 +104,15 @@ tool(
     spec: z.string().optional().describe('thông số / công dụng hiện dưới mã, xuống dòng bằng \\n'),
   },
 );
-tool('update_symbol', 'Sửa mã, thông số, nhãn chân của một thiết bị.', {
+tool(
+  'add_part',
+  'Đặt thiết bị thật của hãng lên trang sơ đồ tại (x, y) px: ra các ký hiệu của nó (contactor: tiếp điểm chính và cuộn hút; biến tần: động lực và điều khiển; PLC: hộp đen với đủ chân). Trả về các ký hiệu đã đặt.',
+  { sheet, part, x: z.number(), y: z.number(), tag: z.string().optional().describe('mã muốn đặt; bỏ trống = tự đánh') },
+);
+tool('update_symbol', 'Sửa mã, thông số, nhãn chân của một thiết bị, hoặc gán thiết bị thật của hãng (part) cho nó.', {
   sheet,
   symbol: ref,
+  part: part.optional().describe('mã trong list_parts; chuỗi rỗng = bỏ gán'),
   tag: z.string().optional(),
   spec: z.string().optional(),
   pinLabels: z.array(z.string()).optional().describe('nhãn chân theo thứ tự chân của ký hiệu'),
@@ -209,12 +153,20 @@ tool('update_wire', 'Sửa số dây, loại cáp, màu của một dây.', {
 tool('remove_wire', 'Xoá một dây.', { sheet, wire: z.string().describe('id dây hoặc số dây') });
 
 tool('get_panel', 'Nội dung trang layout tủ: kích thước, thiết bị (id, loại, mã, x, y mm, rộng, cao, xoay).', { panel });
-tool('add_device', 'Đặt thiết bị lên layout tủ tại (x, y) mm. Trả về id.', {
+tool('add_device', 'Đặt thiết bị lên layout tủ tại (x, y) mm: loại chung (type) hoặc thiết bị thật của hãng đúng kích thước (part). Trả về id.', {
   panel,
-  type: z.string().describe('type trong list_device_types'),
+  type: z.string().optional().describe('type trong list_device_types; không cần khi có part'),
+  part: part.optional(),
   x: z.number(),
   y: z.number(),
   tag: z.string().optional(),
+});
+tool('update_device', 'Sửa mã, thông số của một thiết bị trên layout tủ, hoặc gán thiết bị thật của hãng (part) cho nó.', {
+  panel,
+  device: ref,
+  tag: z.string().optional(),
+  spec: z.string().optional(),
+  part: part.optional().describe('mã trong list_parts; chuỗi rỗng = bỏ gán'),
 });
 tool('move_devices', 'Dời thiết bị layout đi (dx, dy) mm, hoặc tới (x, y) nếu chỉ một thiết bị.', {
   panel,

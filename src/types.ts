@@ -151,6 +151,20 @@ export interface Wire {
 export interface PowerCableSettings {
   brand: 'Schneider' | 'Moeller';
   modes: Record<string, 'direct' | 'yd' | 'vfd' | 'soft'>;
+  /** Settings of each supply (by the symbol id of its main breaker, or of one of its feeder breakers). */
+  supplies?: Record<string, SupplySettings>;
+  /** Highest voltage drop up to the motor (%), default 5. */
+  dropLimit?: number;
+}
+
+/** A supply of motor feeders: what the drawing does not tell. */
+export interface SupplySettings {
+  /** Share of the motors running at once, 1 = all. */
+  demand?: number;
+  /** Other loads on it (A). */
+  otherA?: number;
+  /** Length of its supply cable (m). */
+  lenM?: number;
 }
 
 export interface SchematicSheet {

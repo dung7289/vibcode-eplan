@@ -2,6 +2,11 @@ import type { PanelDim, Project } from '../types';
 import { dimGeometry, dimText } from '../panelDims';
 import type { CableRow, TerminalStrip } from '../reports';
 import { placesText, terminalText, type PowerLugs } from '../lugs';
+import { computeBom } from '../bom';
+import { computeAccessories } from '../accessories';
+import { connectionRows } from '../connections';
+import { plcAddressRows, STATUS_LABEL } from '../plcList';
+import { oneLine } from '../text';
 
 // Report pages of the PDF (cover, table of contents, terminal diagram, cable list), drawn on a
 // canvas: jsPDF's built-in fonts cannot write Vietnamese, the browser's fonts can.
@@ -379,6 +384,102 @@ export function cableSection(rows: CableRow[]): TableSection {
     ],
     rows: rows.map((r) => [r.tag, r.type, r.from, r.to, String(r.cores), r.wireNumbers.join(', '), r.conductors.join('; '), r.pages.join(', '), r.length ? String(r.length).replace('.', ',') : '']),
   };
+}
+
+const qtyText = (n: number) => String(Math.round(n * 100) / 100).replace('.', ',');
+
+/** Parts list: the devices of the panels, then the accessories estimated from the drawing. */
+export function bomSections(project: Project): TableSection[] {
+  const devices = computeBom(project);
+  const extra = computeAccessories(project);
+  const out: TableSection[] = [];
+  if (devices.length)
+    out.push({
+      heading: 'BẢNG VẬT TƯ THIẾT BỊ',
+      columns: [
+        { title: 'STT', width: 12, align: 'center' },
+        { title: 'Thiết bị', width: 92 },
+        { title: 'Ký hiệu', width: 78 },
+        { title: 'Thông số', width: 0 },
+        { title: 'Hãng', width: 34 },
+        { title: 'Mã đặt hàng', width: 50 },
+        { title: 'SL', width: 14, align: 'center' },
+        { title: 'ĐVT', width: 16, align: 'center' },
+      ],
+      rows: devices.map((r, i) => [String(i + 1), r.type, r.tag, r.spec, r.manufacturer ?? '', r.orderNr ?? '', qtyText(r.qty), r.unit ?? '']),
+    });
+  if (extra.length)
+    out.push({
+      heading: 'BẢNG VẬT TƯ PHỤ (ước tính từ bản vẽ)',
+      columns: [
+        { title: 'STT', width: 12, align: 'center' },
+        { title: 'Vật tư', width: 120 },
+        { title: 'SL', width: 20, align: 'center' },
+        { title: 'ĐVT', width: 18, align: 'center' },
+        { title: 'Cách tính', width: 100 },
+        { title: 'Ghi chú', width: 0 },
+      ],
+      rows: extra.map((a, i) => [String(i + 1), a.name, qtyText(a.qty), a.unit, a.calc, a.note ?? '']),
+    });
+  return out;
+}
+
+/** Wire list of the whole project: one row per pair of device terminals joined. */
+export function wireSections(project: Project): TableSection[] {
+  const rows = project.schematicSheets.flatMap((sh, i) =>
+    connectionRows(sh.symbols, sh.wires).map((r) => [String(i + 1), sh.name, r.number, r.from, r.to, r.wire.cableType]),
+  );
+  if (!rows.length) return [];
+  return [
+    {
+      heading: 'DANH SÁCH DÂY',
+      columns: [
+        { title: 'Trang', width: 16, align: 'center' },
+        { title: 'Tên trang', width: 80 },
+        { title: 'Số dây', width: 34, align: 'center' },
+        { title: 'Từ', width: 90 },
+        { title: 'Đến', width: 90 },
+        { title: 'Loại dây / cáp', width: 0 },
+      ],
+      rows,
+    },
+  ];
+}
+
+/** PLC addresses (I/Q) in address order. */
+export function plcSections(project: Project): TableSection[] {
+  const rows = plcAddressRows(project);
+  if (!rows.length) return [];
+  return [
+    {
+      heading: 'DANH SÁCH ĐỊA CHỈ PLC (I/Q)',
+      columns: [
+        { title: 'STT', width: 12, align: 'center' },
+        { title: 'Địa chỉ', width: 24, align: 'center' },
+        { title: 'Loại', width: 14, align: 'center' },
+        { title: 'Card', width: 24, align: 'center' },
+        { title: 'Mô tả card', width: 76 },
+        { title: 'Cầu đấu', width: 24, align: 'center' },
+        { title: 'Kênh', width: 24, align: 'center' },
+        { title: 'Chức năng', width: 0 },
+        { title: 'Số dây', width: 34 },
+        { title: 'Vị trí', width: 28, align: 'center' },
+        { title: 'Trạng thái', width: 28 },
+      ],
+      rows: rows.map((r, i) => [String(i + 1), r.address, r.io, r.card, r.cardSpec, r.terminal, r.channel, oneLine(r.note), r.wires.join(', '), r.refs.filter(Boolean).join(', '), STATUS_LABEL[r.status]]),
+    },
+  ];
+}
+
+/** Stands in for a page that could not be drawn, so the page numbers after it stay right. */
+export function renderMissingPage(title: string, footer: FooterInfo): string {
+  const { canvas, ctx } = newCanvas();
+  frame(ctx, footer);
+  font(ctx, 7, true);
+  text(ctx, title, MARGIN, REPORT_H / 2 - 10, REPORT_W - 2 * MARGIN, 'center');
+  font(ctx, 4.5);
+  text(ctx, 'Trang này chưa vẽ kịp khi xuất PDF. Hãy mở trang rồi xuất lại.', MARGIN, REPORT_H / 2 + 2, REPORT_W - 2 * MARGIN, 'center');
+  return canvas.toDataURL('image/png');
 }
 
 /** Lugs of the power circuits: what to buy, and the terminals they were chosen for. */

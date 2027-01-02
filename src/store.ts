@@ -23,7 +23,8 @@ import { SYMBOL_BY_TYPE, SYMBOL_GRID, defOf } from './data/symbolLibrary';
 import { assignBoxes, isBlackBox, migrateBoxMembers, renameBoxContents, withBoxContents, withOwnPoints } from './blackBox';
 import { DEVICE_BY_TYPE, deviceBox } from './data/deviceLibrary';
 import { applyAutoConnect, pairKey, placedPins, symbolBox } from './autoConnect';
-import { applyPotentialNumbers, fillConnectionNumbers, wireNets } from './connections';
+import { applyPotentialNumbers, connectionRows, fillConnectionNumbers, wireNets } from './connections';
+import { isMultiCore, withCableLength } from './reports';
 import { DEFAULT_CABLE, applyPowerCables } from './powerCable';
 import type { TerminalPlacement } from './terminalInsert';
 import type { CircuitMacro } from './macros';
@@ -143,6 +144,8 @@ interface Store {
   clearManualCables: () => void;
   /** Length of one cable of the cable list (m); undefined clears it. */
   setCableLength: (key: string, meters: number | undefined) => void;
+  /** Cable of a motor chosen by hand (e.g. a bigger one for the voltage drop). */
+  setMotorCable: (motorId: string, cable: string) => void;
   setAccessories: (patch: Partial<AccessorySettings>) => void;
   setLugs: (patch: Partial<LugSettings>) => void;
   /** Title block templates of the project, the default one, and the field values. */
@@ -883,12 +886,19 @@ export const useStore = create<Store>((set) => ({
     })),
 
   setCableLength: (key, meters) =>
-    set((s) => {
-      const lengths = { ...s.project.cableLengths };
-      if (meters && meters > 0) lengths[key] = meters;
-      else delete lengths[key];
-      return { project: { ...s.project, cableLengths: lengths } };
-    }),
+    set((s) => ({ project: { ...s.project, cableLengths: withCableLength(s.project, key, meters) } })),
+
+  setMotorCable: (motorId, cable) =>
+    set((s) => ({
+      project: {
+        ...s.project,
+        schematicSheets: s.project.schematicSheets.map((sh) => {
+          const ids = new Set(connectionRows(sh.symbols, sh.wires).filter((r) => r.ends?.some((e) => e.symbolId === motorId) && isMultiCore(r.wire.cableType)).map((r) => r.wire.id));
+          const on = (w: Wire) => ids.has(w.id) || ((w.from.symbolId === motorId || w.to.symbolId === motorId) && isMultiCore(w.cableType));
+          return sh.wires.some(on) ? { ...sh, wires: sh.wires.map((w) => (on(w) ? { ...w, cableType: cable, cableManual: true, cableAuto: undefined } : w)) } : sh;
+        }),
+      },
+    })),
 
   setLugs: (patch) => set((s) => ({ project: { ...s.project, lugs: { ...lugSettings(s.project), ...patch } } })),
   setAccessories: (patch) =>
